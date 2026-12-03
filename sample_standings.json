@@ -1,0 +1,24 @@
+[
+  {
+    "placing": 1,
+    "decklist": [
+      {"id": "sneasler", "name": "Sneasler"},
+      {"id": "rillaboom", "name": "Rillaboom"}
+    ]
+  },
+  {
+    "placing": 2,
+    "decklist": [
+      {"id": "sneasler", "name": "Sneasler"},
+      {"id": "garchomp", "name": "Garchomp"}
+    ]
+  },
+  {"placing": 3},
+  {
+    "placing": 4,
+    "decklist": [
+      {"id": "garchomp", "name": "Garchomp"},
+      {"id": "rillaboom", "name": "Rillaboom"}
+    ]
+  }
+]

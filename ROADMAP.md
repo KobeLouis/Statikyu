@@ -47,4 +47,4 @@ README.md
 ROADMAP.md
 ```
 
-**Data flow:** fetch → normalize → save → analyze → display. Retain event m etadata and individual sheets so new metrics can be calculated without refetching. SQLite storage (`storage.py` + `schema.sql`) already exists and ingests idempotently; multi-event snapshots go through it. Accounts, scheduled updates, and full battle simulation can wait.
+**Data flow:** fetch → normalize → save → analyze → display. Retain event metadata and individual sheets so new metrics can be calculated without refetching. SQLite storage (`storage.py` + `schema.sql`) already exists and ingests idempotently; multi-event snapshots go through it. Accounts, scheduled updates, and full battle simulation can wait.

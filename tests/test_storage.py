@@ -131,6 +131,16 @@ class IngestEventTests(unittest.TestCase):
         count = ingest_event(self.conn, "evt-1", standings)
         self.assertEqual(count, 1)
 
+    def test_reingest_does_not_inflate_counts(self):
+        ingest_event(self.conn, "evt-1", SAMPLE_STANDINGS)
+        count = ingest_event(self.conn, "evt-1", SAMPLE_STANDINGS)
+        self.assertEqual(count, 3)
+        cursor = self.conn.cursor()
+        cursor.execute("SELECT COUNT(*) FROM entries WHERE event_id = ?", ("evt-1",))
+        self.assertEqual(cursor.fetchone()[0], 4)
+        cursor.execute("SELECT COUNT(*) FROM sheets WHERE entry_id IN (SELECT id FROM entries WHERE event_id = ?)", ("evt-1",))
+        self.assertEqual(cursor.fetchone()[0], 6)
+
 
 
 class GetStandingsTests(unittest.TestCase):

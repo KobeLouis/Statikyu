@@ -76,7 +76,7 @@ def ingest_event(
             source_url. Stored in the events table.
 
     Returns:
-        Number of sheet rows written.
+        Number of entries with usable sheets for the ingested event.
     """
     cursor = conn.cursor()
     now = datetime.now(timezone.utc).isoformat()
@@ -104,9 +104,14 @@ def ingest_event(
 
     sheets_written = 0
 
-    for entry in standings:
+    for index, entry in enumerate(standings):
         placing = entry.get("placing")
         participant_id = entry.get("participant_id") or entry.get("id") or entry.get("name")
+        if not participant_id:
+            # Fall back to a deterministic position-based id so re-ingest
+            # upserts on the same key instead of creating duplicate entries:
+            # SQLite's UNIQUE index treats NULL participant_ids as distinct.
+            participant_id = f"entry-{index}"
         decklist = entry.get("decklist")
 
         # Upsert entry
@@ -118,8 +123,17 @@ def ingest_event(
             (event_id, participant_id, placing),
         )
 
-        # Use lastrowid from the INSERT/REPLACE to get entry_id
-        entry_id = cursor.lastrowid
+        # Get the entry's rowid. ON CONFLICT DO UPDATE does not set
+        # cursor.lastrowid (it keeps the prior INSERT's value), so look
+        # the rowid up explicitly after the upsert.
+        cursor.execute(
+            "SELECT id FROM entries WHERE event_id = ? AND participant_id = ?",
+            (event_id, participant_id),
+        )
+        entry_row = cursor.fetchone()
+        if entry_row is None:
+            continue
+        entry_id = entry_row[0]
 
         # Delete old sheets for this entry
         cursor.execute("DELETE FROM sheets WHERE entry_id = ?", (entry_id,))

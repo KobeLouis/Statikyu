@@ -40,6 +40,8 @@ The live source is the [Limitless Play tournament API](https://docs.limitlesstcg
 
 ```text
 usage.py                  # Fetch standings, calculate rankings, export CSV
+storage.py                # SQLite storage layer (ingest, query snapshots)
+schema.sql                # SQLite schema for events, entries, and sheets
 sample_standings.json     # Small offline fixture
 Dockerfile                # Minimal container build
 docker-compose.yml        # Local service orchestration

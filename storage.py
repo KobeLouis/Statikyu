@@ -11,6 +11,8 @@ Data flow: fetch -> ingest -> query -> analyze -> display.
 """
 
 import sqlite3
+import hashlib
+import json
 from pathlib import Path
 from datetime import datetime, timezone
 
@@ -104,14 +106,16 @@ def ingest_event(
 
     sheets_written = 0
 
-    for index, entry in enumerate(standings):
+    for entry in standings:
         placing = entry.get("placing")
         participant_id = entry.get("participant_id") or entry.get("id") or entry.get("name")
         if not participant_id:
-            # Fall back to a deterministic position-based id so re-ingest
-            # upserts on the same key instead of creating duplicate entries:
-            # SQLite's UNIQUE index treats NULL participant_ids as distinct.
-            participant_id = f"entry-{index}"
+            # Fall back to a content hash so re-ingest is order-independent:
+            # position-based ids (entry-{index}) shift when the standings
+            # list is reordered, creating duplicate entries under the
+            # UNIQUE(event_id, participant_id) index.
+            payload = json.dumps(entry, sort_keys=True)
+            participant_id = hashlib.sha256(payload.encode("utf-8")).hexdigest()
         decklist = entry.get("decklist")
 
         # Upsert entry

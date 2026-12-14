@@ -141,6 +141,17 @@ class IngestEventTests(unittest.TestCase):
         cursor.execute("SELECT COUNT(*) FROM sheets WHERE entry_id IN (SELECT id FROM entries WHERE event_id = ?)", ("evt-1",))
         self.assertEqual(cursor.fetchone()[0], 6)
 
+    def test_reingest_is_order_independent(self):
+        """Re-ingesting a reordered standings list must not inflate counts:
+        the content-hash fallback keys entries by content, not position."""
+        ingest_event(self.conn, "evt-1", SAMPLE_STANDINGS)
+        reordered = list(reversed(SAMPLE_STANDINGS))
+        count = ingest_event(self.conn, "evt-1", reordered)
+        self.assertEqual(count, 3)
+        cursor = self.conn.cursor()
+        cursor.execute("SELECT COUNT(*) FROM entries WHERE event_id = ?", ("evt-1",))
+        self.assertEqual(cursor.fetchone()[0], 4)
+
 
 
 class GetStandingsTests(unittest.TestCase):

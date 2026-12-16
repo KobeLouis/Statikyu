@@ -6,7 +6,7 @@ A Python CLI for exploring which Pokémon appear on published competitive team s
 
 ## Quick start
 
-Open a terminal in the folder containing `usage.py`. Requires Python 3.12+. The CLI uses only the standard library, so there are no packages to install. If `python` doesn't work, try `python3` on macOS/Linux or `py` on Windows.
+Open a terminal in the folder containing `usage.py`. Requires Python 3.12+. The CLI uses only the standard library, so running it needs no packages; `pyproject.toml` declares `streamlit` for the planned Streamlit dashboard. If `python` doesn't work, try `python3` on macOS/Linux or `py` on Windows.
 
 ```sh
 # Run offline: rank teammates on the included sample.
@@ -40,6 +40,7 @@ The live source is the [Limitless Play tournament API](https://docs.limitlesstcg
 
 ```text
 usage.py                  # Fetch standings, calculate rankings, export CSV
+analytics.py              # Usage, teammate, and pooled-usage analytics shared by CLI and dashboard
 storage.py                # SQLite storage layer (ingest, query snapshots)
 schema.sql                # SQLite schema for events, entries, and sheets
 sample_standings.json     # Small offline fixture
@@ -49,7 +50,9 @@ pyproject.toml            # Project metadata and configuration
 data/                     # Generated local snapshots (gitignored)
 tests/
     __init__.py
+    test_analytics.py     # Shared analytics and CLI re-export tests
     test_usage.py         # Offline calculation and CLI tests
+    test_storage.py       # SQLite ingest, query, and pool statistics tests
 ROADMAP.md                # Milestones and planned architecture
 ```
 

@@ -228,13 +228,10 @@ def calculate_pooled_usage(
     Raises:
         ValueError: If events is not a list of standings lists.
     """
-    if not isinstance(events, list) or any(
-        not isinstance(standings, list) or any(
-            not isinstance(entry, dict) for entry in standings
-        )
-        for standings in events
-    ):
+    if not isinstance(events, list):
         raise ValueError("Expected a list of standings arrays, one per event.")
+    for event in events:
+        _validate_standings(event)
 
     standings = [entry for event in events for entry in event]
     eligible_entries, species_on_teams, names = _usable_teams(standings, top_cut)

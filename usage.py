@@ -22,7 +22,7 @@ from urllib.error import URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
-from analytics import calculate_pooled_usage, calculate_teammates, calculate_usage
+from analytics import calculate_teammates, calculate_usage
 
 
 DEFAULT_EVENT = "6af8de97b2fccaf0272d2840"

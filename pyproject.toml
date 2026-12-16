@@ -5,3 +5,6 @@ description = "Pokémon tournament team sheet analyzer"
 readme = "README.md"
 requires-python = ">=3.12"
 license = {text = "MIT"}
+
+[dependencies]
+streamlit = "*"

@@ -15,13 +15,14 @@ Example:
 import argparse
 import csv
 import json
-from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 from urllib.error import URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
+
+from analytics import calculate_pooled_usage, calculate_teammates, calculate_usage
 
 
 DEFAULT_EVENT = "6af8de97b2fccaf0272d2840"
@@ -64,167 +65,6 @@ def fetch_standings(event_id: str) -> list[dict[str, Any]]:
     request = Request(url, headers={"User-Agent": "champions-usage-starter/1.0"})
     with urlopen(request, timeout=20) as response:
         return json.load(response)
-
-
-def calculate_usage(standings: list[dict[str, Any]], top_cut: int | None = None) -> tuple[int, int, list[dict[str, Any]]]:
-    """Calculate per-species usage rates from tournament standings.
-
-    Args:
-        standings: A list of standing entries from the Limitless API.
-            Each entry must have a ``placing`` key and optionally a
-            ``decklist`` key with a list of pokemon dicts.
-        top_cut: Only include entries with placing between 1 and this value
-            (inclusive). Pass ``None`` to include all placings.
-
-    Returns:
-        A 3-tuple of ``(eligible_entries, usable_sheets, rows)`` where:
-            eligible_entries (int): Number of entries within the top-cut
-                range, or all entries if top_cut is None.
-            usable_sheets (int): Number of entries with a non-empty decklist.
-            rows (list[dict]): One dict per species, sorted by usage count
-                descending then species_id ascending. Each dict has keys:
-                pokemon_id, pokemon, teams_with_pokemon, published_teams,
-                usage_pct.
-
-    Raises:
-        ValueError: If standings is not a list of dicts.
-    """
-    if not isinstance(standings, list) or any(
-        not isinstance(entry, dict) for entry in standings
-    ):
-        raise ValueError("Expected a JSON array of standings entries.")
-
-    eligible_entries = 0
-    sheets = 0
-    counts = Counter()
-    names: dict[str, str] = {}
-
-    for entry in standings:
-        placing = entry.get("placing")
-        if top_cut is not None and not (
-            isinstance(placing, (int, float)) and 1 <= placing <= top_cut
-        ):
-            continue
-        eligible_entries += 1
-
-        sheet = entry.get("decklist")
-        if not isinstance(sheet, list) or not sheet:
-            continue
-
-        # One vote per species ID per team.
-        species_on_team: set[str] = set()
-        for pokemon in sheet:
-            if not isinstance(pokemon, dict):
-                continue
-            species_id = pokemon.get("id")
-            if not isinstance(species_id, str) or not species_id.strip():
-                continue
-            species_on_team.add(species_id)
-            names.setdefault(species_id, pokemon.get("name") or species_id)
-
-        if species_on_team:
-            sheets += 1
-            counts.update(species_on_team)
-
-    # Negative count for descending order; species_id as tiebreaker ensures
-    # deterministic output regardless of Counter internal ordering.
-    ranked = sorted(counts, key=lambda species_id: (-counts[species_id], species_id))
-    rows = [
-        {
-            "pokemon_id": species_id,
-            "pokemon": names[species_id],
-            "teams_with_pokemon": counts[species_id],
-            "published_teams": sheets,
-            "usage_pct": round(100 * counts[species_id] / sheets, 2),
-        }
-        for species_id in ranked
-    ]
-    return eligible_entries, sheets, rows
-
-
-def calculate_teammates(standings: list[dict[str, Any]], target_id: str, top_cut: int | None = None) -> tuple[int, list[dict[str, Any]]]:
-    """Rank other species by how often they appear alongside target_id.
-
-    Args:
-        standings: A list of standings entry dicts from the Limitless API.
-        target_id: The lowercase species ID to find teammates for
-            (e.g. ``"sneasler"``).
-        top_cut: Only include entries with placing between 1 and this value.
-            Pass ``None`` to include all placings.
-
-    Returns:
-        A 2-tuple of ``(teams_with_target, rows)`` where:
-            teams_with_target (int): Number of usable sheets containing
-                target_id.
-            rows (list[dict]): One dict per teammate species, sorted by
-                co-occurrence count descending then species_id ascending.
-                Each dict has keys: pokemon_id, pokemon, teams_with_target,
-                teams_with_teammate, teammate_pct.
-
-    Raises:
-        ValueError: If standings is not a list of dicts.
-    """
-    if not isinstance(standings, list) or any(
-        not isinstance(entry, dict) for entry in standings
-    ):
-        raise ValueError("Expected a JSON array of standings entries.")
-
-    teammate_counts: Counter[str] = Counter()
-    names: dict[str, str] = {}
-    teams_with_target = 0
-
-    for entry in standings:
-        placing = entry.get("placing")
-        if top_cut is not None and not (
-            isinstance(placing, (int, float)) and 1 <= placing <= top_cut
-        ):
-            continue
-
-        sheet = entry.get("decklist")
-        if not isinstance(sheet, list) or not sheet:
-            continue
-
-        species_on_team: set[str] = set()
-        for pokemon in sheet:
-            if not isinstance(pokemon, dict):
-                continue
-            species_id = pokemon.get("id")
-            if not isinstance(species_id, str) or not species_id.strip():
-                continue
-            species_on_team.add(species_id)
-            names.setdefault(species_id, pokemon.get("name") or species_id)
-
-        if target_id not in species_on_team:
-            continue
-
-        teams_with_target += 1
-
-        # Count every other species on the team as a teammate.
-        for species_id in species_on_team:
-            if species_id != target_id:
-                teammate_counts[species_id] += 1
-
-    # Negative count for descending order; species_id as tiebreaker ensures
-    # deterministic output regardless of Counter internal ordering.
-    ranked = sorted(
-        teammate_counts,
-        key=lambda sid: (-teammate_counts[sid], sid),
-    )
-    rows = [
-        {
-            "pokemon_id": species_id,
-            "pokemon": names.get(species_id, species_id),
-            "teams_with_target": teammate_counts[species_id],
-            "teams_with_teammate": teammate_counts[species_id],
-            "teammate_pct": round(
-                100 * teammate_counts[species_id] / teams_with_target, 2
-            )
-            if teams_with_target
-            else 0.0,
-        }
-        for species_id in ranked
-    ]
-    return teams_with_target, rows
 
 
 def write_csv(path: Path, rows: list[dict[str, Any]]) -> None:

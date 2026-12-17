@@ -25,31 +25,25 @@ MD_EVENT_NAMES = [
 ]
 
 
-class ImportEventsTests(unittest.TestCase):
-    """import_events in usage.py: every requested M-D event name resolves
-    to its tournament ID, its details and standings are ingested via
-    storage.ingest_event, and the event's format is stored as its
-    regulation."""
+def _load_fixtures():
+    """Load the tournament and standings fixture data."""
+    tournaments = json.loads(TOURNAMENT_FIXTURE.read_text(encoding="utf-8"))
+    standings = json.loads(STANDINGS_FIXTURE.read_text(encoding="utf-8"))
+    return tournaments, standings
 
-    def setUp(self):
-        self.tournaments = json.loads(
-            TOURNAMENT_FIXTURE.read_text(encoding="utf-8")
-        )
-        self.standings = json.loads(
-            STANDINGS_FIXTURE.read_text(encoding="utf-8")
-        )
-        fd = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
-        self.db_path = Path(fd.name)
-        fd.close()
 
-    def tearDown(self):
-        self.db_path.unlink()
+class _FakeFetchers:
+    """Fake fetchers serving the fixture data to both test classes."""
 
-    def _listing(self, limit: int, page: int) -> list[dict]:
+    def __init__(self, tournaments, standings):
+        self.tournaments = tournaments
+        self.standings_map = standings
+
+    def listing(self, limit, page):
         """Fake fetcher: fixture on page 1, empty beyond it."""
         return self.tournaments if page == 1 else []
 
-    def _details(self, event_id: str) -> dict:
+    def details(self, event_id):
         """Fake fetcher: the fixture's listing entry for that ID."""
         entry = next(e for e in self.tournaments if e["id"] == event_id)
         return {
@@ -58,17 +52,34 @@ class ImportEventsTests(unittest.TestCase):
             "format": entry["format"],
         }
 
-    def _standings(self, event_id: str) -> list[dict]:
+    def standings(self, event_id):
         """Fake fetcher: the fixture's standings for that ID."""
-        return self.standings[event_id]
+        return self.standings_map[event_id]
+
+
+class ImportEventsTests(unittest.TestCase):
+    """import_events in usage.py: every requested M-D event name resolves
+    to its tournament ID, its details and standings are ingested via
+    storage.ingest_event, and the event's format is stored as its
+    regulation."""
+
+    def setUp(self):
+        self.tournaments, self.standings = _load_fixtures()
+        self.fetchers = _FakeFetchers(self.tournaments, self.standings)
+        fd = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        self.db_path = Path(fd.name)
+        fd.close()
+
+    def tearDown(self):
+        self.db_path.unlink()
 
     def test_imports_all_resolved_md_events(self):
         summary = import_events(
             MD_EVENT_NAMES,
             self.db_path,
-            fetch_listing=self._listing,
-            fetch_details=self._details,
-            fetch_standings=self._standings,
+            fetch_listing=self.fetchers.listing,
+            fetch_details=self.fetchers.details,
+            fetch_standings=self.fetchers.standings,
         )
         # Expected IDs come from the fixture, an independent source of
         # truth, not from the implementation.
@@ -89,9 +100,9 @@ class ImportEventsTests(unittest.TestCase):
         import_events(
             MD_EVENT_NAMES,
             self.db_path,
-            fetch_listing=self._listing,
-            fetch_details=self._details,
-            fetch_standings=self._standings,
+            fetch_listing=self.fetchers.listing,
+            fetch_details=self.fetchers.details,
+            fetch_standings=self.fetchers.standings,
         )
         conn = init_db(self.db_path)
         try:
@@ -117,16 +128,16 @@ class ImportEventsTests(unittest.TestCase):
         first = import_events(
             MD_EVENT_NAMES,
             self.db_path,
-            fetch_listing=self._listing,
-            fetch_details=self._details,
-            fetch_standings=self._standings,
+            fetch_listing=self.fetchers.listing,
+            fetch_details=self.fetchers.details,
+            fetch_standings=self.fetchers.standings,
         )
         second = import_events(
             MD_EVENT_NAMES,
             self.db_path,
-            fetch_listing=self._listing,
-            fetch_details=self._details,
-            fetch_standings=self._standings,
+            fetch_listing=self.fetchers.listing,
+            fetch_details=self.fetchers.details,
+            fetch_standings=self.fetchers.standings,
         )
         self.assertEqual(second["event_count"], first["event_count"])
         self.assertEqual(second["usable_sheets"], first["usable_sheets"])
@@ -146,9 +157,9 @@ class ImportEventsTests(unittest.TestCase):
             import_events(
                 "not a list",
                 self.db_path,
-                fetch_listing=self._listing,
-                fetch_details=self._details,
-                fetch_standings=self._standings,
+                fetch_listing=self.fetchers.listing,
+                fetch_details=self.fetchers.details,
+                fetch_standings=self.fetchers.standings,
             )
 
 
@@ -159,44 +170,23 @@ class PooledUsageFromStoreTests(unittest.TestCase):
     events."""
 
     def setUp(self):
-        self.tournaments = json.loads(
-            TOURNAMENT_FIXTURE.read_text(encoding="utf-8")
-        )
-        self.standings = json.loads(
-            STANDINGS_FIXTURE.read_text(encoding="utf-8")
-        )
+        self.tournaments, self.standings = _load_fixtures()
+        self.fetchers = _FakeFetchers(self.tournaments, self.standings)
         fd = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         self.db_path = Path(fd.name)
         fd.close()
         import_events(
             MD_EVENT_NAMES,
             self.db_path,
-            fetch_listing=self._listing,
-            fetch_details=self._details,
-            fetch_standings=self._standings,
+            fetch_listing=self.fetchers.listing,
+            fetch_details=self.fetchers.details,
+            fetch_standings=self.fetchers.standings,
         )
         self.conn = init_db(self.db_path)
 
     def tearDown(self):
         self.conn.close()
         self.db_path.unlink()
-
-    def _listing(self, limit: int, page: int) -> list[dict]:
-        """Fake fetcher: fixture on page 1, empty beyond it."""
-        return self.tournaments if page == 1 else []
-
-    def _details(self, event_id: str) -> dict:
-        """Fake fetcher: the fixture's listing entry for that ID."""
-        entry = next(e for e in self.tournaments if e["id"] == event_id)
-        return {
-            "name": entry["name"],
-            "date": entry["date"],
-            "format": entry["format"],
-        }
-
-    def _standings(self, event_id: str) -> list[dict]:
-        """Fake fetcher: the fixture's standings for that ID."""
-        return self.standings[event_id]
 
     def test_pooled_usage_divides_by_total_usable_sheets(self):
         entries, sheets, rows = pooled_usage_from_store(self.conn)

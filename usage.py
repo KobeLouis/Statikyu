@@ -29,6 +29,10 @@ DEFAULT_EVENT = "6af8de97b2fccaf0272d2840"
 
 API_ROOT = "https://play.limitlesstcg.com/api/tournaments"
 
+# The /tournaments endpoint returns the 50 most recent entries by default;
+# resolve_event_names pages with the same limit.
+LISTING_LIMIT = 50
+
 
 def fetch_tournament_details(event_id: str) -> dict[str, Any]:
     """Download one event's details, including the name and date.
@@ -48,7 +52,7 @@ def fetch_tournament_details(event_id: str) -> dict[str, Any]:
         return json.load(response)
 
 
-def fetch_tournament_listing(limit: int = 50, page: int = 1) -> list[dict[str, Any]]:
+def fetch_tournament_listing(limit: int = LISTING_LIMIT, page: int = 1) -> list[dict[str, Any]]:
     """Download the M-D VGC tournament listing, one paginated page at a time.
 
     The endpoint returns up to ``limit`` tournament entries per page;
@@ -106,7 +110,7 @@ def resolve_event_names(
     missing = set(names)
     page = 1
     while missing:
-        listing = fetch(50, page)
+        listing = fetch(LISTING_LIMIT, page)
         for entry in listing:
             if not isinstance(entry, dict) or entry.get("format") != "M-D":
                 continue

@@ -17,7 +17,7 @@ import csv
 import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 from urllib.error import URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -46,6 +46,82 @@ def fetch_tournament_details(event_id: str) -> dict[str, Any]:
     request = Request(url, headers={"User-Agent": "champions-usage-starter/1.0"})
     with urlopen(request, timeout=20) as response:
         return json.load(response)
+
+
+def fetch_tournament_listing(limit: int = 50, page: int = 1) -> list[dict[str, Any]]:
+    """Download the M-D VGC tournament listing, one paginated page at a time.
+
+    The endpoint returns up to ``limit`` tournament entries per page;
+    pass ``page`` to access additional results beyond the default.
+
+    Args:
+        limit: Number of tournaments returned per page.
+        page: Page index, starting at 1.
+
+    Returns:
+        A list of tournament entry dicts, each with id, game, format,
+        name, date, and players fields.
+
+    Raises:
+        URLError: If the network request fails.
+    """
+    url = (
+        f"{API_ROOT}/tournaments?game=VGC&format=M-D"
+        f"&limit={limit}&page={page}"
+    )
+    request = Request(url, headers={"User-Agent": "champions-usage-starter/1.0"})
+    with urlopen(request, timeout=20) as response:
+        return json.load(response)
+
+
+def resolve_event_names(
+    names: list[str],
+    fetch: Callable[[int, int], list[dict[str, Any]]] = fetch_tournament_listing,
+) -> dict[str, str]:
+    """Resolve each M-D VGC event name to its tournament ID.
+
+    Pages through the M-D VGC tournament listing until every requested
+    name is resolved or the listing is exhausted. Only entries with
+    format M-D count toward resolution.
+
+    Args:
+        names: The event names to resolve.
+        fetch: Callable (limit, page) -> tournament listing, defaults
+            to fetch_tournament_listing.
+
+    Returns:
+        A dict mapping each event name to its tournament ID.
+
+    Raises:
+        ValueError: If names is not a list of non-empty strings.
+        KeyError: If a name never appears among M-D entries.
+        URLError: If the network request fails.
+    """
+    if not isinstance(names, list) or any(
+        not isinstance(name, str) or not name.strip() for name in names
+    ):
+        raise ValueError("Expected a list of non-empty event names.")
+
+    resolved: dict[str, str] = {}
+    missing = set(names)
+    page = 1
+    while missing:
+        listing = fetch(50, page)
+        for entry in listing:
+            if not isinstance(entry, dict) or entry.get("format") != "M-D":
+                continue
+            name = entry.get("name")
+            event_id = entry.get("id")
+            if name in missing and isinstance(event_id, str):
+                resolved[name] = event_id
+                missing.discard(name)
+        if not listing:
+            # The listing is exhausted and some names never resolved.
+            raise KeyError(
+                f"Unresolved event names: {', '.join(sorted(missing))}"
+            )
+        page += 1
+    return resolved
 
 
 def fetch_standings(event_id: str) -> list[dict[str, Any]]:

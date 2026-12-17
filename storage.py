@@ -283,3 +283,20 @@ def get_pool_stats(conn: sqlite3.Connection) -> dict:
         "entry_count": entry_count,
         "sheet_count": sheet_count,
     }
+
+
+def list_event_ids(conn: sqlite3.Connection) -> list[str]:
+    """Return every stored event ID in sorted order.
+
+    Sorted order keeps pooled usage deterministic regardless of import
+    order.
+
+    Args:
+        conn: An active sqlite3.Connection.
+
+    Returns:
+        A sorted list of stored event IDs.
+    """
+    cursor = conn.cursor()
+    cursor.execute("SELECT event_id FROM events ORDER BY event_id")
+    return [row[0] for row in cursor.fetchall()]

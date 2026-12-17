@@ -21,6 +21,7 @@ from storage import (
     get_standings,
     ingest_event,
     init_db,
+    list_event_ids,
 )
 
 
@@ -218,6 +219,28 @@ class GetPoolStatsTests(unittest.TestCase):
 
     def tearDown(self):
         self.conn.close()
+
+
+class ListEventIdsTests(unittest.TestCase):
+    """list_event_ids in storage.py: returns every stored event ID in
+    sorted order so pooled usage is deterministic regardless of import
+    order."""
+
+    def setUp(self):
+        self.conn = init_db(":memory:")
+
+    def tearDown(self):
+        self.conn.close()
+
+    def test_list_event_ids_returns_sorted_ids(self):
+        ingest_event(self.conn, "evt-b", SAMPLE_STANDINGS)
+        ingest_event(self.conn, "evt-a", SAMPLE_STANDINGS)
+        ids = list_event_ids(self.conn)
+        self.assertEqual(ids, ["evt-a", "evt-b"])
+
+    def test_list_event_ids_empty_store(self):
+        ids = list_event_ids(self.conn)
+        self.assertEqual(ids, [])
 
 
 class IntegrationTests(unittest.TestCase):

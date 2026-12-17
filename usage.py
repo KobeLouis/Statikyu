@@ -15,6 +15,7 @@ Example:
 import argparse
 import csv
 import json
+import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable
@@ -22,12 +23,21 @@ from urllib.error import URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
-from analytics import calculate_teammates, calculate_usage
+from analytics import (
+    calculate_pooled_usage,
+    calculate_teammates,
+    calculate_usage,
+)
+from storage import get_standings, init_db, ingest_event, list_event_ids
 
 
 DEFAULT_EVENT = "6af8de97b2fccaf0272d2840"
 
 API_ROOT = "https://play.limitlesstcg.com/api/tournaments"
+
+# The public tournament URL shape documented in README.md; import_events
+# records it as each event's source_url.
+TOURNAMENT_URL_ROOT = "https://play.limitlesstcg.com/tournament"
 
 # The /tournaments endpoint returns the 50 most recent entries by default;
 # resolve_event_names pages with the same limit.
@@ -226,6 +236,93 @@ def resolve_event_ids(
             raise ValueError(f"No tournament matches the name {name!r} in the listing.")
         resolved.append(event_id)
     return resolved
+
+
+def import_events(
+    names: list[str],
+    db_path: str | Path,
+    fetch_listing: Callable[[int, int], list[dict[str, Any]]] = fetch_tournament_listing,
+    fetch_details: Callable[[str], dict[str, Any]] = fetch_tournament_details,
+    fetch_standings: Callable[[str], list[dict[str, Any]]] = fetch_standings,
+) -> dict[str, Any]:
+    """Import each resolved M-D event into the SQLite snapshot store.
+
+    Resolves every requested event name to its tournament ID through the
+    M-D VGC listing, downloads the event's details and standings, and
+    ingests each event via storage.ingest_event. The event's format is
+    stored as its regulation. Idempotent: importing the same events again
+    produces the same counts.
+
+    Args:
+        names: The event names to import.
+        db_path: Path to the SQLite database file.
+        fetch_listing: Callable (limit, page) -> tournament listing,
+            defaults to fetch_tournament_listing.
+        fetch_details: Callable (event_id) -> tournament details,
+            defaults to fetch_tournament_details.
+        fetch_standings: Callable (event_id) -> standings list,
+            defaults to fetch_standings.
+
+    Returns:
+        A dict with keys event_count (int), usable_sheets (int), and
+        imported mapping each event name to its tournament ID.
+
+    Raises:
+        ValueError: If names is not a list of non-empty strings.
+        KeyError: If a name never appears among M-D entries.
+        URLError: If the network request fails.
+    """
+    resolved = resolve_event_names(names, fetch=fetch_listing)
+
+    conn = init_db(db_path)
+    try:
+        usable_sheets = 0
+        # Sorted order keeps the import deterministic.
+        for name, event_id in sorted(resolved.items()):
+            details = fetch_details(event_id)
+            standings = fetch_standings(event_id)
+            metadata = {
+                "name": details.get("name") or name,
+                "date": details.get("date"),
+                "regulation": details.get("format"),
+                "source_url": f"{TOURNAMENT_URL_ROOT}/{event_id}",
+            }
+            usable_sheets += ingest_event(conn, event_id, standings, metadata)
+        return {
+            "event_count": len(resolved),
+            "usable_sheets": usable_sheets,
+            "imported": resolved,
+        }
+    finally:
+        conn.close()
+
+
+def pooled_usage_from_store(
+    conn: sqlite3.Connection,
+    top_cut: int | None = None,
+) -> tuple[int, int, list[dict[str, Any]]]:
+    """Compute pooled species usage across every stored event.
+
+    Reconstructs each stored event's standings via storage.get_standings
+    and pools them via analytics.calculate_pooled_usage. Each species'
+    total team count is divided by the total usable sheets across every
+    event, not an average of the per-event percentages. The top cut
+    applies per entry across events. Idempotent: the pooled numbers
+    depend only on stored data, so re-importing the same events produces
+    the same result.
+
+    Args:
+        conn: An active sqlite3.Connection.
+        top_cut: Include only entries with placing 1 through top_cut in
+            every event. Pass None to include every placing.
+
+    Returns:
+        A 3-tuple of (eligible_entries, usable_sheets, rows) with the
+        same shape as calculate_usage.
+    """
+    event_ids = list_event_ids(conn)
+    events = [get_standings(conn, event_id) for event_id in event_ids]
+    return calculate_pooled_usage(events, top_cut)
 
 
 def write_csv(path: Path, rows: list[dict[str, Any]]) -> None:

@@ -1,0 +1,35 @@
+{
+  "0123456789abcdef0123": [
+    {"placing": 1, "participant_id": "chaos-1", "decklist": [
+      {"id": "sneasler", "name": "Sneasler"},
+      {"id": "rillaboom", "name": "Rillaboom"}
+    ]},
+    {"placing": 2, "participant_id": "chaos-2", "decklist": [
+      {"id": "sneasler", "name": "Sneasler"},
+      {"id": "garchomp", "name": "Garchomp"}
+    ]},
+    {"placing": 3, "participant_id": "chaos-3"},
+    {"placing": 4, "participant_id": "chaos-4", "decklist": [
+      {"id": "garchomp", "name": "Garchomp"},
+      {"id": "rillaboom", "name": "Rillaboom"}
+    ]}
+  ],
+  "abcdef01234567890123": [
+    {"placing": 1, "participant_id": "poke-1", "decklist": [
+      {"id": "sneasler", "name": "Sneasler"}
+    ]},
+    {"placing": 2, "participant_id": "poke-2", "decklist": [
+      {"id": "garchomp", "name": "Garchomp"}
+    ]},
+    {"placing": 3, "participant_id": "poke-3"}
+  ],
+  "f0e9d8c7b6a543210987": [
+    {"placing": 1, "participant_id": "williams-1", "decklist": [
+      {"id": "rillaboom", "name": "Rillaboom"}
+    ]},
+    {"placing": 2, "participant_id": "williams-2", "decklist": [
+      {"id": "sneasler", "name": "Sneasler"}
+    ]},
+    {"placing": 3, "participant_id": "williams-3"}
+  ]
+}

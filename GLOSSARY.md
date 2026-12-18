@@ -12,3 +12,4 @@ Domain terms for the Statikyu project. Add terms here as the domain evolves.
 | Teammate | A species appearing on the same usable team sheet as a target species. |
 | Regulation | An event's format rules; events pooled together must share one regulation. |
 | Pooled usage | Usage computed from individual sheets across events (species counts divided by total usable sheets), not an average of per-event percentages. |
+| Event resolution | An event name mapped to its tournament ID via the M-D tournament listing (GET /tournaments?game=VGC&format=M-D); resolves the selection for multi-event import. |

@@ -1,9 +1,36 @@
 import json
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
-from usage import calculate_usage, calculate_teammates, resolve_event_ids, write_csv
+from usage import (
+    calculate_usage,
+    calculate_teammates,
+    fetch_tournament_list,
+    resolve_event_ids,
+    write_csv,
+)
+
+
+MD_TOURNAMENT_LIST = [
+    {
+        "id": "md-evt-1",
+        "game": "VGC",
+        "format": "M-D",
+        "name": "Chaos League Sunday Slam #121",
+        "date": "2026-11-15T12:00:00.000Z",
+        "players": 48,
+    },
+    {
+        "id": "md-evt-2",
+        "game": "VGC",
+        "format": "M-D",
+        "name": "Regional Doubles Showdown #3",
+        "date": "2026-11-22T13:00:00.000Z",
+        "players": 36,
+    },
+]
 
 
 class UsageTests(unittest.TestCase):
@@ -131,37 +158,33 @@ class WriteCsvTests(unittest.TestCase):
 class ResolveEventIdsTests(unittest.TestCase):
     """resolve_event_ids in usage.py: each event name resolves to its
     tournament ID from the M-D listing, in the same order as the names,
-    and an unmatched name raises ValueError."""
-
-    MD_TOURNAMENT_LIST = [
-        {
-            "id": "md-evt-1",
-            "game": "VGC",
-            "format": "M-D",
-            "name": "Chaos League Sunday Slam #121",
-            "date": "2026-11-15T12:00:00.000Z",
-            "players": 48,
-        },
-        {
-            "id": "md-evt-2",
-            "game": "VGC",
-            "format": "M-D",
-            "name": "Regional Doubles Showdown #3",
-            "date": "2026-11-22T13:00:00.000Z",
-            "players": 36,
-        },
-    ]
+    and an unmatched name, a malformed tournament, or invalid input
+    raises ValueError."""
 
     def test_resolve_names_to_ids_in_order(self):
         resolved = resolve_event_ids(
-            self.MD_TOURNAMENT_LIST,
+            MD_TOURNAMENT_LIST,
             ["Chaos League Sunday Slam #121", "Regional Doubles Showdown #3"],
         )
         self.assertEqual(resolved, ["md-evt-1", "md-evt-2"])
 
     def test_missing_name_raises(self):
         with self.assertRaises(ValueError):
-            resolve_event_ids(self.MD_TOURNAMENT_LIST, ["Nonexistent Event"])
+            resolve_event_ids(MD_TOURNAMENT_LIST, ["Nonexistent Event"])
+
+    def test_tournament_missing_id_raises(self):
+        with self.assertRaises(ValueError):
+            resolve_event_ids(
+                [{"name": "Chaos League Sunday Slam #121"}],
+                ["Chaos League Sunday Slam #121"],
+            )
+
+    def test_tournament_missing_name_raises(self):
+        with self.assertRaises(ValueError):
+            resolve_event_ids(
+                [{"id": "md-evt-1"}],
+                ["Chaos League Sunday Slam #121"],
+            )
 
     def test_invalid_tournaments_raises(self):
         with self.assertRaises(ValueError):
@@ -169,10 +192,33 @@ class ResolveEventIdsTests(unittest.TestCase):
 
     def test_invalid_names_raises(self):
         with self.assertRaises(ValueError):
-            resolve_event_ids(self.MD_TOURNAMENT_LIST, "not a list")
+            resolve_event_ids(MD_TOURNAMENT_LIST, "not a list")
 
     def test_empty_names_returns_empty(self):
-        self.assertEqual(resolve_event_ids(self.MD_TOURNAMENT_LIST, []), [])
+        self.assertEqual(resolve_event_ids(MD_TOURNAMENT_LIST, []), [])
+
+
+class FetchTournamentListTests(unittest.TestCase):
+    """fetch_tournament_list in usage.py: the GET /tournaments URL carries
+    the game=VGC and format=M-D filters, and optional limit and page
+    pagination parameters append to the query."""
+
+    def test_fetch_tournament_list_filters_to_md(self):
+        with mock.patch("usage.json.load", return_value=MD_TOURNAMENT_LIST), \
+             mock.patch("usage.urlopen") as urlopen:
+            result = fetch_tournament_list()
+        self.assertEqual(result, MD_TOURNAMENT_LIST)
+        request = urlopen.call_args.args[0]
+        self.assertIn("game=VGC", request.full_url)
+        self.assertIn("format=M-D", request.full_url)
+
+    def test_fetch_tournament_list_appends_pagination(self):
+        with mock.patch("usage.json.load", return_value=MD_TOURNAMENT_LIST), \
+             mock.patch("usage.urlopen") as urlopen:
+            fetch_tournament_list(limit=10, page=2)
+        request = urlopen.call_args.args[0]
+        self.assertIn("limit=10", request.full_url)
+        self.assertIn("page=2", request.full_url)
 
 
 if __name__ == "__main__":

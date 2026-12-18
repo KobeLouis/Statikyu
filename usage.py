@@ -67,6 +67,38 @@ def fetch_standings(event_id: str) -> list[dict[str, Any]]:
         return json.load(response)
 
 
+def fetch_tournament_list(
+    limit: int | None = None,
+    page: int | None = None,
+) -> list[dict[str, Any]]:
+    """Download the VGC M-D tournament listing from GET /tournaments.
+
+    Fetches the listing resolve_event_ids matches names against. The
+    game=VGC and format=M-D filters select the regulation's events.
+    Pagination via limit and page fetches one page per call; repeated
+    calls with successive pages import the full listing.
+
+    Args:
+        limit: Optional page size. Pass None for the API default.
+        page: Optional page number. Pass None for the API default.
+
+    Returns:
+        A list of tournament dicts, each with an ``id`` and ``name`` key.
+
+    Raises:
+        URLError: If the network request fails.
+    """
+    query = "game=VGC&format=M-D"
+    if limit is not None:
+        query += f"&limit={limit}"
+    if page is not None:
+        query += f"&page={page}"
+    url = f"{API_ROOT}?{query}"
+    request = Request(url, headers={"User-Agent": "champions-usage-starter/1.0"})
+    with urlopen(request, timeout=20) as response:
+        return json.load(response)
+
+
 def resolve_event_ids(
     tournaments: list[dict[str, Any]],
     names: list[str],
@@ -86,8 +118,9 @@ def resolve_event_ids(
         A list of tournament IDs in the same order as ``names``.
 
     Raises:
-        ValueError: If tournaments is not a list of dicts, names is not
-            a list of strings, or a name matches no tournament.
+        ValueError: If tournaments is not a list of dicts, any tournament
+            lacks an ``id`` or ``name`` key, names is not a list of
+            strings, or a name matches no tournament.
     """
     if not isinstance(tournaments, list) or any(
         not isinstance(tournament, dict) for tournament in tournaments
@@ -102,8 +135,9 @@ def resolve_event_ids(
     for tournament in tournaments:
         name = tournament.get("name")
         event_id = tournament.get("id")
-        if isinstance(name, str) and isinstance(event_id, str):
-            ids_by_name[name] = event_id
+        if not isinstance(name, str) or not isinstance(event_id, str):
+            raise ValueError("Each tournament must carry an id and a name.")
+        ids_by_name[name] = event_id
 
     resolved: list[str] = []
     for name in names:

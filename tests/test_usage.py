@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from usage import calculate_usage, calculate_teammates, write_csv
+from usage import calculate_usage, calculate_teammates, resolve_event_ids, write_csv
 
 
 class UsageTests(unittest.TestCase):
@@ -126,6 +126,53 @@ class WriteCsvTests(unittest.TestCase):
     def test_write_csv_raises_on_invalid_path(self):
         with self.assertRaises(OSError):
             write_csv(Path("/nonexistent/dir/file.csv"), self.rows)
+
+
+class ResolveEventIdsTests(unittest.TestCase):
+    """resolve_event_ids in usage.py: each event name resolves to its
+    tournament ID from the M-D listing, in the same order as the names,
+    and an unmatched name raises ValueError."""
+
+    MD_TOURNAMENT_LIST = [
+        {
+            "id": "md-evt-1",
+            "game": "VGC",
+            "format": "M-D",
+            "name": "Chaos League Sunday Slam #121",
+            "date": "2026-11-15T12:00:00.000Z",
+            "players": 48,
+        },
+        {
+            "id": "md-evt-2",
+            "game": "VGC",
+            "format": "M-D",
+            "name": "Regional Doubles Showdown #3",
+            "date": "2026-11-22T13:00:00.000Z",
+            "players": 36,
+        },
+    ]
+
+    def test_resolve_names_to_ids_in_order(self):
+        resolved = resolve_event_ids(
+            self.MD_TOURNAMENT_LIST,
+            ["Chaos League Sunday Slam #121", "Regional Doubles Showdown #3"],
+        )
+        self.assertEqual(resolved, ["md-evt-1", "md-evt-2"])
+
+    def test_missing_name_raises(self):
+        with self.assertRaises(ValueError):
+            resolve_event_ids(self.MD_TOURNAMENT_LIST, ["Nonexistent Event"])
+
+    def test_invalid_tournaments_raises(self):
+        with self.assertRaises(ValueError):
+            resolve_event_ids("not a list", ["Chaos League Sunday Slam #121"])
+
+    def test_invalid_names_raises(self):
+        with self.assertRaises(ValueError):
+            resolve_event_ids(self.MD_TOURNAMENT_LIST, "not a list")
+
+    def test_empty_names_returns_empty(self):
+        self.assertEqual(resolve_event_ids(self.MD_TOURNAMENT_LIST, []), [])
 
 
 if __name__ == "__main__":

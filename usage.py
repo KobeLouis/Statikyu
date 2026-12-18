@@ -67,6 +67,53 @@ def fetch_standings(event_id: str) -> list[dict[str, Any]]:
         return json.load(response)
 
 
+def resolve_event_ids(
+    tournaments: list[dict[str, Any]],
+    names: list[str],
+) -> list[str]:
+    """Resolve each requested event name to its tournament ID.
+
+    Matches names exactly against the tournament listing returned by
+    fetch_tournament_list. A name that matches nothing raises ValueError
+    so a partial resolution never passes silently.
+
+    Args:
+        tournaments: A list of tournament dicts from GET /tournaments,
+            each with an ``id`` and ``name`` key.
+        names: The event names to resolve, in selection order.
+
+    Returns:
+        A list of tournament IDs in the same order as ``names``.
+
+    Raises:
+        ValueError: If tournaments is not a list of dicts, names is not
+            a list of strings, or a name matches no tournament.
+    """
+    if not isinstance(tournaments, list) or any(
+        not isinstance(tournament, dict) for tournament in tournaments
+    ):
+        raise ValueError("Expected a list of tournament dicts.")
+    if not isinstance(names, list) or any(
+        not isinstance(name, str) for name in names
+    ):
+        raise ValueError("Expected a list of event names.")
+
+    ids_by_name: dict[str, str] = {}
+    for tournament in tournaments:
+        name = tournament.get("name")
+        event_id = tournament.get("id")
+        if isinstance(name, str) and isinstance(event_id, str):
+            ids_by_name[name] = event_id
+
+    resolved: list[str] = []
+    for name in names:
+        event_id = ids_by_name.get(name)
+        if event_id is None:
+            raise ValueError(f"No tournament matches the name {name!r} in the listing.")
+        resolved.append(event_id)
+    return resolved
+
+
 def write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
     """Write all ranked species to a CSV file.
 

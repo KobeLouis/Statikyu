@@ -9,11 +9,11 @@ The goal is to turn tournament team sheets into a tool for scouting the competit
 - [x] Filter by placing, limit terminal output, and export full rankings to CSV.
 - [x] Include an offline example and tests for usage, teammate denominators, and CSV output.
 - [x] SQLite storage layer (`storage.py` + `schema.sql`): idempotent event ingest, standings reconstruction, and pooled stats.
+- [x] Multi-event selection: `--regulation` and `--events` import completed Limitless events into the store (`select_events`), and pooled usage is computed from sheets, not an average of event percentages.
+- [x] Streamlit dashboard (`app.py`): usage chart, sortable table, teammate panel, regulation/event/top-cut filters, and source, event-count, and usable-sheet display. The regulation defaults to the latest one detected from recent VGC events. Parity with the CLI is asserted by offline tests.
 
-## Next: Multi-event analysis and a dashboard
+## Next: Detail views and team building
 
-- [ ] **Import a small set of completed events.** Start with manually selected Limitless event IDs from the same regulation. Save one SQLite snapshot per event via the shipped `storage.py` `ingest_event`, with the source URL, event ID, date, regulation, and individual team sheets. Done when reimporting an event doesn't inflate the counts and pooled usage is calculated from sheets, not an average of event percentages.
-- [ ] **Ship a Streamlit dashboard.** Show a usage chart, sortable table, and teammate panel with event and All / Top 8 filters. Done when the dashboard matches the CLI for the same selection and displays the source, event count, and usable sheet count. This is the first usable web release.
 - [ ] **Add Pokémon detail views.** Show common items, abilities, moves, and teammates. Done when each breakdown shows its own sample size and excludes missing fields from that metric's denominator.
 
 ## Later: Team building, matchup suggestions, and more sources

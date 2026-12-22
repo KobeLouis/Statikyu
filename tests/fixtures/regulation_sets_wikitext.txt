@@ -1,0 +1,72 @@
+This is a chronological list of all [[regulation sets]] in [[Pokémon Champions]]. Regulation sets define the restrictions that exist in a given format of play. The regulation set used for online battles may differ from the one currently active in the [[VGC]] Circuit.
+
+The first regulation set was introduced on April 8, 2026, coinciding with the start of Ranked Battles Season M-1. However, there was a transitional period away from {{g|Scarlet and Violet}} that lasted until May 31, 2026, in which [[Regulation Set I]] was also legal for certain tournaments.
+
+The transition period to Pokémon Champions played out as follows:
+* '''April 8, 2026:''' {{g|Champions}} released and all official online competitions are instantly relocated to the game, this includes all [[Pokémon Japan Championships 2026]] qualifiers.
+* ''' May 2-3, 2026:''' The [[2025–26 Hong Kong Master Ball League]] was the final tournament in the Asia Championship Series to use {{g|Scarlet and Violet}}, using [[Regulation Set I]].
+* ''' May 9-10, 2026:''' The [[2025–26 Malaysia Master Ball League]] was the first tournament in the Asia Championship Series to use {{g|Champions}}, using [[Regulation Set M-A]].
+* ''' May 23-24, 2026:''' The ''Melbourne Pokémon Regional Championships 2026'' and ''Lima Pokémon Special Championships 2026'' were the final tournaments in the [[Play! Pokémon]] circuit to use {{g|Scarlet and Violet}}, using [[Regulation Set I]].
+* ''' May 30-31, 2026:''' The ''Indianapolis Pokémon Regional Championships 2026'' was the first tournament in the [[Play! Pokémon]] circuit to use {{g|Champions}}, using [[Regulation Set M-A]].
+* ''' June 1, 2026''' {{g|Scarlet and Violet}} is no longer legal in competitive play, however may still be used in local League Cups and League Challenges for the remainder of the 2026 season.
+
+==Regulation set list==
+'''Note:''' The Regulation Set currently in use in competitive VGC play is highlighted with a green background. Where it differs, the Regulation set currently in use for online battles is shown with a yellow background.
+
+{| class="roundtable c" style="margin: auto; background-color:#{{champions color}}; border:3px solid #{{champions color dark}}"
+|- style="background-color:#{{champions color light}}"
+! Regulation Set
+! Regulation Set banner
+! style="min-width: 135<!--270-->px"| Active period<!--<br>(Online battles)
+! style="min-width: 135<!--270-/->px"| Active period<br>(Competitive play)-->
+|-
+| '''[[Regulation Set M-A]]'''
+| [[File:CPRSM-A.jpg|300px]]
+| '''Run 1:'''<br>April 8, 2026<br>02:00 UTC
+-----
+June 17, 2026<br>01:59 UTC<br>'''(69 days)'''
+|-
+| '''[[Regulation Set M-B]]'''
+| [[File:CPRSM-B.jpg|300px]]
+| '''Run 1:'''<br>June 17, 2026<br>01:59 UTC
+-----
+September 9, 2026<br>01:59 UTC<br>'''(83 days)'''
+|-
+| {{#ifexpr: {{#time:U|now}} >= {{#time:U|2026-09-09 02:00:00}} AND {{#time:U|now}} < {{#time:U|2026-12-02 02:00:00}}|style="background: #90EE90;"|}} | '''[[Regulation Set M-C]]'''
+| [[File:CPRSM-C.jpg|300px]]
+| {{#ifexpr: {{#time:U|now}} >= {{#time:U|2026-09-09 02:00:00}} AND {{#time:U|now}} < {{#time:U|2026-12-02 02:00:00}}|style="background: #90EE90;"|}} | '''Run 1:'''<br>September 9, 2026<br>01:59 UTC
+-----
+December 2, 2026<br>01:59 UTC<br>'''(84 days)'''
+|-
+| {{#ifexpr: {{#time:U|now}} >= {{#time:U|2026-12-02 02:00:00}} AND {{#time:U|now}} < {{#time:U|2027-03-03 02:00:00}}|style="background: #90EE90;"|}} | '''[[Regulation Set M-D]]'''
+| [[File:CPRSM-D.jpg|300px]]
+| {{#ifexpr: {{#time:U|now}} >= {{#time:U|2026-12-02 02:00:00}} AND {{#time:U|now}} < {{#time:U|2027-03-03 02:00:00}}|style="background: #90EE90;"|}} | '''Run 1:'''<br>December 2, 2026<br>01:59 UTC
+-----
+March 3, 2027<br>01:59 UTC<br>'''(91 days)'''
+|}
+<!--
+==In other languages==
+{{Langtable|color={{champions color}}|bordercolor={{champions color dark}}
+|zh_yue=
+|zh_cmn=
+|fr=
+|de=
+|it=
+|ko=
+|es=
+}}
+
+==References==
+{{reflist}}
+-->
+
+==See also==
+{{Regulations}}
+{{Online battles}}
+{{Project Games notice}}
+
+[[Category:Pokémon Champions]]
+[[Category:Game mechanics]]
+
+[[es:Reglamentos de Pokémon Champions]]
+[[zh:赛制（Champions）]]

@@ -2,8 +2,8 @@
   {
     "id": "0123456789abcdef0123",
     "game": "VGC",
-    "format": "M-D",
-    "name": "Chaos League Sunday Slam #121",
+    "format": "CUSTOM",
+    "name": "Chaos League Sunday Slam #121 (M-D)",
     "date": "2026-12-13T17:00:00.000Z",
     "players": 64
   },
@@ -11,7 +11,7 @@
     "id": "abcdef01234567890123",
     "game": "VGC",
     "format": "M-D",
-    "name": "Pokestoppable #13",
+    "name": "Pokestoppable #13 (M-D)",
     "date": "2026-11-22T16:00:00.000Z",
     "players": 96
   },
@@ -19,7 +19,7 @@
     "id": "f0e9d8c7b6a543210987",
     "game": "VGC",
     "format": "M-D",
-    "name": "Williams VGC Online #9",
+    "name": "Williams VGC Online #9 (M-D)",
     "date": "2026-10-05T15:00:00.000Z",
     "players": 38
   },
@@ -27,7 +27,7 @@
     "id": "6af8de97b2fccaf0272d2840",
     "game": "VGC",
     "format": "M-C",
-    "name": "Chaos League Sunday Slam #120",
+    "name": "Chaos League Sunday Slam #120 (M-C)",
     "date": "2026-03-15T17:00:00.000Z",
     "players": 48
   }

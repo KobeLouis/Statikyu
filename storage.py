@@ -32,6 +32,9 @@ def init_db(db_path: str | Path) -> sqlite3.Connection:
     Returns:
         A connected sqlite3.Connection with WAL mode and foreign keys enabled.
     """
+    # The store's parent directory may not exist yet (data/ is gitignored);
+    # create it so a first-run caller never hits an unopenable path.
+    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path))
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA foreign_keys=ON")
@@ -312,3 +315,52 @@ def list_event_ids(
             (regulation,),
         )
     return [row[0] for row in cursor.fetchall()]
+
+
+def list_regulations(conn: sqlite3.Connection) -> list[str]:
+    """Return the distinct stored regulations, sorted.
+
+    Events without a stored regulation are excluded, so the dashboard's
+    regulation selector only offers pools it can actually build.
+
+    Args:
+        conn: An active sqlite3.Connection.
+
+    Returns:
+        A sorted list of distinct regulation strings.
+    """
+    cursor = conn.cursor()
+    cursor.execute(
+        "SELECT DISTINCT regulation FROM events WHERE regulation IS NOT NULL ORDER BY regulation"
+    )
+    return [row[0] for row in cursor.fetchall()]
+
+
+def list_recent_events(conn: sqlite3.Connection, limit: int = 2) -> list[dict]:
+    """Return up to ``limit`` stored events that carry a regulation, newest first.
+
+    Ordered by date descending (ISO dates sort lexicographically) so
+    latest-regulation detection can walk back through recent stored
+    events until one yields a regulation. Events without a stored
+    regulation are skipped; events without a date sort last.
+
+    Args:
+        conn: An active sqlite3.Connection.
+        limit: The maximum number of events to return.
+
+    Returns:
+        A list of dicts with event_id, name, regulation, and date keys.
+    """
+    cursor = conn.cursor()
+    cursor.execute(
+        """SELECT event_id, name, regulation, date
+           FROM events
+           WHERE regulation IS NOT NULL
+           ORDER BY date DESC
+           LIMIT ?""",
+        (limit,),
+    )
+    return [
+        {"event_id": row[0], "name": row[1], "regulation": row[2], "date": row[3]}
+        for row in cursor.fetchall()
+    ]

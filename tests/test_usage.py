@@ -1,13 +1,18 @@
 import json
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from unittest import mock
 from pathlib import Path
 
 from usage import (
     calculate_usage,
     calculate_teammates,
+    extract_regulation,
+    fetch_regulation_periods,
     fetch_tournament_list,
+    parse_regulation_periods,
+    regulation_for_date,
     resolve_event_ids,
     write_csv,
 )
@@ -200,17 +205,18 @@ class ResolveEventIdsTests(unittest.TestCase):
 
 class FetchTournamentListTests(unittest.TestCase):
     """fetch_tournament_list in usage.py: the GET /tournaments URL carries
-    the game=VGC and format=M-D filters, and optional limit and page
-    pagination parameters append to the query."""
+    the game=VGC filter and optional limit and page pagination parameters,
+    and no format filter — regulation matching happens on event names via
+    extract_regulation because organizers file most events under CUSTOM."""
 
-    def test_fetch_tournament_list_filters_to_md(self):
+    def test_fetch_tournament_list_applies_no_format_filter(self):
         with mock.patch("usage.json.load", return_value=MD_TOURNAMENT_LIST), \
              mock.patch("usage.urlopen") as urlopen:
             result = fetch_tournament_list()
         self.assertEqual(result, MD_TOURNAMENT_LIST)
         request = urlopen.call_args.args[0]
         self.assertIn("game=VGC", request.full_url)
-        self.assertIn("format=M-D", request.full_url)
+        self.assertNotIn("format=", request.full_url)
 
     def test_fetch_tournament_list_appends_pagination(self):
         with mock.patch("usage.json.load", return_value=MD_TOURNAMENT_LIST), \
@@ -219,6 +225,223 @@ class FetchTournamentListTests(unittest.TestCase):
         request = urlopen.call_args.args[0]
         self.assertIn("limit=10", request.full_url)
         self.assertIn("page=2", request.full_url)
+
+
+class ExtractRegulationTests(unittest.TestCase):
+    """extract_regulation in usage.py: the M-<letter> token in an event
+    name, in any of the spellings organizers actually use (M-D, M_D, M/D,
+    MD, case-insensitive), normalized to the canonical M-<letter> form;
+    names without a token — including lookalikes inside words — return
+    None."""
+
+    def test_reads_every_separator_spelling(self):
+        cases = {
+            "Chaos League Sunday Slam #121 (M-D)": "M-D",
+            "⛩️Chadweezy95-Reg M-D $30": "M-D",
+            "VGC Trainer School; champions M/D #3": "M-D",
+            "Battle Road M_D Cup": "M-D",
+            "MD Spain Open": "M-D",
+            "reg m-d weekly": "M-D",
+            "Palafin Pals Jet Punch Series Reg M-B #5": "M-B",
+            "Future Regulation M-E Kickoff": "M-E",
+        }
+        for name, expected in cases.items():
+            self.assertEqual(extract_regulation(name), expected, msg=name)
+
+    def test_ignores_lookalikes_and_missing_tokens(self):
+        for name in (
+            "Champions Collective #22",
+            "DMV Open 4",
+            "TEAM GRAPHIC CUP",
+            "METAVGC ARENA #8",
+            "SHAYMIN FC",
+            "Mega Delay Weekly",
+            "",
+        ):
+            self.assertIsNone(extract_regulation(name), msg=name)
+
+    def test_first_token_wins(self):
+        self.assertEqual(
+            extract_regulation("Champions M/D #3 (Reg M-C)"), "M-D"
+        )
+
+    def test_non_string_returns_none(self):
+        self.assertIsNone(extract_regulation(None))
+        self.assertIsNone(extract_regulation(7))
+
+
+class RegulationScheduleTests(unittest.TestCase):
+    """The Bulbapedia regulation schedule: parse_regulation_periods reads
+    the recorded page's table into active periods; fetch_regulation_periods
+    requests the page's wikitext through the MediaWiki API."""
+
+    WIKITEXT_FIXTURE = (
+        Path(__file__).resolve().parent / "fixtures" / "regulation_sets_wikitext.txt"
+    )
+
+    def setUp(self):
+        self.wikitext = self.WIKITEXT_FIXTURE.read_text(encoding="utf-8")
+
+    def test_parses_every_run_of_the_recorded_page(self):
+        periods = parse_regulation_periods(self.wikitext)
+        self.assertEqual(
+            [period["regulation"] for period in periods], ["M-A", "M-B", "M-C", "M-D"]
+        )
+        ma, md = periods[0], periods[-1]
+        self.assertEqual(ma["run"], 1)
+        self.assertEqual(ma["start"], datetime(2026, 4, 8, 2, 0, tzinfo=timezone.utc))
+        self.assertEqual(ma["end"], datetime(2026, 6, 17, 1, 59, tzinfo=timezone.utc))
+        self.assertEqual(md["start"], datetime(2026, 12, 2, 1, 59, tzinfo=timezone.utc))
+        self.assertEqual(md["end"], datetime(2027, 3, 3, 1, 59, tzinfo=timezone.utc))
+
+    def test_prose_mentions_yield_no_phantom_periods(self):
+        # The page's intro names Regulation Set M-A in prose; only table
+        # rows with a Run period yield periods, so the count stays 4.
+        wikitext = "using [[Regulation Set M-A]]\n" + self.wikitext
+        self.assertEqual(len(parse_regulation_periods(wikitext)), 4)
+
+    def test_parses_multiple_runs_and_ignores_trailing_notes(self):
+        wikitext = (
+            "|-\n| '''[[Regulation Set M-E]]'''\n"
+            "| '''Run 1:'''<br>January 1, 2027<br>02:00 UTC\n-----\n"
+            "March 1, 2027<br>01:59 UTC<br>'''(59 days)'''\n"
+            "|-\n| '''[[Regulation Set M-E]]'''\n"
+            "| '''Run 2:'''<br>March 1, 2027<br>02:00 UTC\n-----\n"
+            "May 1, 2027<br>01:59 UTC\n"
+        )
+        periods = parse_regulation_periods(wikitext)
+        self.assertEqual([period["run"] for period in periods], [1, 2])
+        self.assertTrue(all(period["regulation"] == "M-E" for period in periods))
+
+    def test_unparsable_dates_yield_no_periods(self):
+        wikitext = (
+            "|-\n| '''[[Regulation Set M-Z]]'''\n"
+            "| '''Run 1:'''<br>Sometime soon<br>02:00 UTC\n-----\n"
+            "Later<br>01:59 UTC\n"
+        )
+        self.assertEqual(parse_regulation_periods(wikitext), [])
+
+    def test_non_string_wikitext_raises(self):
+        with self.assertRaises(ValueError):
+            parse_regulation_periods(None)
+
+    def test_fetch_requests_the_regulations_page_wikitext(self):
+        payload = {"parse": {"wikitext": {"*": self.wikitext}}}
+        with mock.patch("usage.json.load", return_value=payload), \
+             mock.patch("usage.urlopen") as urlopen:
+            periods = fetch_regulation_periods()
+        request = urlopen.call_args.args[0]
+        self.assertIn("bulbapedia.bulbagarden.net/w/api.php", request.full_url)
+        self.assertIn("action=parse", request.full_url)
+        self.assertIn("prop=wikitext", request.full_url)
+        self.assertIn(
+            "page=Regulation%20Sets%20in%20Pok%C3%A9mon%20Champions",
+            request.full_url,
+        )
+        self.assertEqual(len(periods), 4)
+
+    def test_fetch_raises_without_wikitext(self):
+        with mock.patch(
+            "usage.json.load", return_value={"error": {"code": "missingtitle"}}
+        ), mock.patch("usage.urlopen"):
+            with self.assertRaises(ValueError):
+                fetch_regulation_periods()
+
+
+class RegulationForDateTests(unittest.TestCase):
+    """regulation_for_date: the run governing a moment — the run
+    containing it (a boundary instant belongs to the later run), or, in
+    a gap between runs, the one that most recently ended; only moments
+    before every period, or unparseable ones, resolve to None."""
+
+    def setUp(self):
+        self.periods = [
+            {
+                "regulation": "M-C",
+                "run": 1,
+                "start": datetime(2026, 9, 9, 1, 59, tzinfo=timezone.utc),
+                "end": datetime(2026, 12, 2, 1, 59, tzinfo=timezone.utc),
+            },
+            {
+                "regulation": "M-D",
+                "run": 1,
+                "start": datetime(2026, 12, 2, 1, 59, tzinfo=timezone.utc),
+                "end": datetime(2027, 3, 3, 1, 59, tzinfo=timezone.utc),
+            },
+        ]
+
+    def test_mid_period_resolves(self):
+        self.assertEqual(
+            regulation_for_date(self.periods, "2026-12-21T17:30:00.000Z"), "M-D"
+        )
+        self.assertEqual(
+            regulation_for_date(self.periods, "2026-10-01T00:00:00Z"), "M-C"
+        )
+
+    def test_boundary_moment_belongs_to_the_later_run(self):
+        # M-C's end equals M-D's start; the instant belongs to M-D.
+        self.assertEqual(
+            regulation_for_date(self.periods, "2026-12-02T01:59:00Z"), "M-D"
+        )
+        self.assertEqual(
+            regulation_for_date(self.periods, "2026-12-02T01:58:59Z"), "M-C"
+        )
+
+    def test_before_every_period_is_none(self):
+        self.assertIsNone(regulation_for_date(self.periods, "2026-08-01T00:00:00Z"))
+
+    def test_after_the_last_period_counts_as_the_last_ended_run(self):
+        self.assertEqual(
+            regulation_for_date(self.periods, "2027-04-01T00:00:00Z"), "M-D"
+        )
+
+    def test_gap_between_runs_counts_as_the_most_recently_ended_run(self):
+        # M-C ends Dec 2 and M-D starts Dec 5: an instant in between
+        # counts as M-C, the regulation that most recently ended.
+        periods = [
+            {
+                "regulation": "M-C",
+                "run": 1,
+                "start": datetime(2026, 9, 9, 1, 59, tzinfo=timezone.utc),
+                "end": datetime(2026, 12, 2, 1, 59, tzinfo=timezone.utc),
+            },
+            {
+                "regulation": "M-D",
+                "run": 1,
+                "start": datetime(2026, 12, 5, 1, 59, tzinfo=timezone.utc),
+                "end": datetime(2027, 3, 3, 1, 59, tzinfo=timezone.utc),
+            },
+        ]
+        self.assertEqual(
+            regulation_for_date(periods, "2026-12-03T12:00:00Z"), "M-C"
+        )
+        # The instant just after M-C's end still counts as M-C...
+        self.assertEqual(
+            regulation_for_date(periods, "2026-12-02T01:59:01Z"), "M-C"
+        )
+        # ...while M-D's own start instant belongs to M-D.
+        self.assertEqual(
+            regulation_for_date(periods, "2026-12-05T01:59:00Z"), "M-D"
+        )
+
+    def test_unparseable_moments_are_none(self):
+        for bad in (None, "not a date", 7, ""):
+            self.assertIsNone(regulation_for_date(self.periods, bad), msg=repr(bad))
+
+    def test_naive_datetime_is_read_as_utc(self):
+        self.assertEqual(
+            regulation_for_date(self.periods, datetime(2026, 12, 21, 12, 0)), "M-D"
+        )
+
+    def test_malformed_periods_are_skipped(self):
+        periods = [
+            {"regulation": "M-X"},
+            {"regulation": "M-Y", "start": "not a datetime", "end": 3},
+            self.periods[1],
+        ]
+        self.assertEqual(
+            regulation_for_date(periods, "2026-12-21T00:00:00Z"), "M-D"
+        )
 
 
 if __name__ == "__main__":

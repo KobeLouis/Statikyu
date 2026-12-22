@@ -14,34 +14,38 @@ import io
 import json
 import tempfile
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
+from urllib.error import URLError
 
 import usage
 from usage import DEFAULT_DB_PATH, DEFAULT_REGULATION, select_events
 
 # Inline tournament entries: two M-D events plus one M-C event, mirroring
-# the fixture shape but keyed to the IDs the selection tests need.
+# the fixture shape but keyed to the IDs the selection tests need. The
+# regulation lives in each name (M-D/M-C tokens); #121's format field is
+# CUSTOM like real recent events, proving selection reads names, not format.
 TOURNAMENT_LIST = [
     {
         "id": "md-evt-1",
         "game": "VGC",
-        "format": "M-D",
-        "name": "Chaos League Sunday Slam #121",
+        "format": "CUSTOM",
+        "name": "Chaos League Sunday Slam #121 (M-D)",
         "date": "2026-11-15T12:00:00.000Z",
     },
     {
         "id": "md-evt-2",
         "game": "VGC",
         "format": "M-D",
-        "name": "Pokestoppable #13",
+        "name": "Pokestoppable #13 (M-D)",
         "date": "2026-11-22T13:00:00.000Z",
     },
     {
         "id": "mc-evt-1",
         "game": "VGC",
         "format": "M-C",
-        "name": "Chaos League Sunday Slam #120",
+        "name": "Chaos League Sunday Slam #120 (M-C)",
         "date": "2026-03-15T17:00:00.000Z",
     },
 ]
@@ -75,8 +79,8 @@ class _FakeFetchers:
         self.tournaments = tournaments
         self.standings_map = standings
 
-    def listing(self, regulation, limit, page):
-        """Fake fetcher: inline data on page 1, empty beyond it."""
+    def listing(self, limit, page):
+        """Fake fetcher: the full inline listing on page 1, empty beyond it."""
         return self.tournaments if page == 1 else []
 
     def details(self, event_id):
@@ -91,10 +95,17 @@ class _FakeFetchers:
     def standings(self, event_id):
         """Fake fetcher: the inline standings for that ID."""
         return self.standings_map[event_id]
+
+    def periods(self):
+        """Fake fetcher: no official schedule; the inline data names
+        every event's regulation, so none need date classification."""
+        return []
+
+
 class SelectEventsTests(unittest.TestCase):
     """select_events in usage.py: --regulation picks the regulation and
     --events selects by name. Selection pages through the listing, keeps
-    only entries whose format matches the regulation, ingests each
+    only entries whose name carries the regulation token, ingests each
     selected event, and pools usage from the stored sheets. Expected
     counts come from the inline data, not from the implementation."""
 
@@ -109,6 +120,7 @@ class SelectEventsTests(unittest.TestCase):
 
     def _select(self, **kwargs):
         """Run select_events with the fake fetchers and the test store."""
+        kwargs.setdefault("periods_fetcher", self.fetchers.periods)
         return select_events(
             db_path=self.db_path,
             listing_fetcher=self.fetchers.listing,
@@ -135,7 +147,7 @@ class SelectEventsTests(unittest.TestCase):
         self.assertEqual(summary["rows"][1]["usage_pct"], 40.0)
 
     def test_select_events_imports_only_the_named_events(self):
-        summary = self._select(names=["Pokestoppable #13"])
+        summary = self._select(names=["Pokestoppable #13 (M-D)"])
         self.assertEqual(summary["event_count"], 1)
         self.assertEqual(summary["eligible_entries"], 3)
         self.assertEqual(summary["usable_sheets"], 2)
@@ -178,7 +190,7 @@ class SelectEventsTests(unittest.TestCase):
             # The M-C selection keeps only the M-C entry, so its metadata
             # records the chosen regulation and its source URL.
             by_name = {entry["name"]: entry for entry in self.fetchers.tournaments}
-            entry = by_name["Chaos League Sunday Slam #120"]
+            entry = by_name["Chaos League Sunday Slam #120 (M-C)"]
             info = get_event_info(conn, entry["id"])
             self.assertIsNotNone(info)
             self.assertEqual(info["regulation"], "M-C")
@@ -187,7 +199,7 @@ class SelectEventsTests(unittest.TestCase):
                 f"https://play.limitlesstcg.com/tournament/{entry['id']}",
             )
             # The M-D events are not selected under the M-C regulation.
-            md = by_name["Chaos League Sunday Slam #121"]
+            md = by_name["Chaos League Sunday Slam #121 (M-D)"]
             self.assertIsNone(get_event_info(conn, md["id"]))
         finally:
             conn.close()
@@ -214,7 +226,7 @@ class SelectEventsTests(unittest.TestCase):
     def test_selection_paging_fetches_every_page(self):
         self.pages_fetched: list[int] = []
 
-        def paged(regulation, limit, page):
+        def paged(limit, page):
             self.pages_fetched.append(page)
             if page == 1:
                 return self.fetchers.tournaments[:1]
@@ -226,6 +238,7 @@ class SelectEventsTests(unittest.TestCase):
             regulation=DEFAULT_REGULATION,
             db_path=self.db_path,
             listing_fetcher=paged,
+            periods_fetcher=self.fetchers.periods,
             details_fetcher=self.fetchers.details,
             standings_fetcher=self.fetchers.standings,
         )
@@ -247,17 +260,17 @@ class SelectEventsTests(unittest.TestCase):
 
     def test_invalid_names_raise_valueerror(self):
         with self.assertRaises(ValueError):
-            self._select(names=["", "Pokestoppable #13"])
+            self._select(names=["", "Pokestoppable #13 (M-D)"])
         with self.assertRaises(ValueError):
             self._select(names="not a list")
 
     def test_listing_entry_missing_id_raises(self):
-        self.fetchers.tournaments = [{"name": "Pokestoppable #13"}]
+        self.fetchers.tournaments = [{"name": "Pokestoppable #13 (M-D)"}]
         with self.assertRaises(ValueError):
             self._select()
 
     def test_listing_that_is_not_a_list_raises(self):
-        def broken(regulation, limit, page):
+        def broken(limit, page):
             return "not a list" if page == 1 else []
 
         with self.assertRaises(ValueError):
@@ -265,9 +278,119 @@ class SelectEventsTests(unittest.TestCase):
                 regulation=DEFAULT_REGULATION,
                 db_path=self.db_path,
                 listing_fetcher=broken,
+                periods_fetcher=self.fetchers.periods,
                 details_fetcher=self.fetchers.details,
                 standings_fetcher=self.fetchers.standings,
             )
+
+class SelectEventsScheduleTests(unittest.TestCase):
+    """select_events with the official schedule: events whose names carry
+    no regulation token are classified by their date against the
+    Bulbapedia schedule; a named token always wins over the period; and
+    an unreachable schedule restores the old behaviour of skipping
+    token-less events."""
+
+    SCHEDULE_PERIODS = [
+        {
+            "regulation": "M-C",
+            "run": 1,
+            "start": datetime(2026, 9, 9, 1, 59, tzinfo=timezone.utc),
+            "end": datetime(2026, 12, 2, 1, 59, tzinfo=timezone.utc),
+        },
+        {
+            "regulation": "M-D",
+            "run": 1,
+            "start": datetime(2026, 12, 2, 1, 59, tzinfo=timezone.utc),
+            "end": datetime(2027, 3, 3, 1, 59, tzinfo=timezone.utc),
+        },
+    ]
+
+    def setUp(self):
+        fd = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        self.db_path = Path(fd.name)
+        fd.close()
+        self.tournaments = [
+            # Named token, dated inside the M-D period: enters the M-D pool.
+            {"id": "named-md", "name": "Weekly Reg M-D Cup", "date": "2026-12-20T17:00:00.000Z"},
+            # No token, dated inside the M-D period: classified M-D by date.
+            {"id": "tokenless-md", "name": "Champions Collective #22", "date": "2026-12-21T17:00:00.000Z"},
+            # No token, dated inside the M-C period: stays out of the M-D pool.
+            {"id": "tokenless-mc", "name": "Old Weekly Practice", "date": "2026-11-15T17:00:00.000Z"},
+            # Named M-C although it runs inside the M-D period: the name wins.
+            {"id": "named-mc", "name": "Regional (M-C)", "date": "2026-12-19T17:00:00.000Z"},
+        ]
+        self.standings_map = {
+            "named-md": [{"placing": 1, "decklist": [{"id": "sneasler", "name": "Sneasler"}]}],
+            "tokenless-md": [{"placing": 1, "decklist": [{"id": "garchomp", "name": "Garchomp"}]}],
+            "tokenless-mc": [{"placing": 1, "decklist": [{"id": "rillaboom", "name": "Rillaboom"}]}],
+            "named-mc": [{"placing": 1, "decklist": [{"id": "lucario", "name": "Lucario"}]}],
+        }
+
+    def tearDown(self):
+        self.db_path.unlink()
+
+    def _select(self, **kwargs):
+        """Run select_events with the schedule and the inline events."""
+        kwargs.setdefault("periods_fetcher", lambda: self.SCHEDULE_PERIODS)
+        return select_events(
+            db_path=self.db_path,
+            listing_fetcher=lambda limit, page: self.tournaments if page == 1 else [],
+            details_fetcher=lambda event_id: next(
+                entry for entry in self.tournaments if entry["id"] == event_id
+            ),
+            standings_fetcher=lambda event_id: self.standings_map[event_id],
+            **kwargs
+        )
+
+    def test_tokenless_events_are_classified_by_their_date(self):
+        summary = self._select(regulation="M-D")
+        # named-md (token) and tokenless-md (date) enter the M-D pool;
+        # tokenless-mc falls in the M-C period and named-mc names M-C
+        # despite its date, so neither enters.
+        self.assertEqual(summary["event_count"], 2)
+        self.assertEqual(summary["usable_sheets"], 2)
+        self.assertEqual(
+            sorted(row["pokemon_id"] for row in summary["rows"]),
+            ["garchomp", "sneasler"],
+        )
+
+    def test_unreachable_schedule_skips_tokenless_events(self):
+        def broken():
+            raise URLError("connection refused")
+
+        summary = self._select(regulation="M-D", periods_fetcher=broken)
+        # Only the named M-D event enters, exactly as before the schedule
+        # existed; the token-less one is skipped.
+        self.assertEqual(summary["event_count"], 1)
+
+    def test_tokenless_event_between_runs_counts_as_the_ended_run(self):
+        # M-C ends Dec 2, M-D starts Dec 5: a token-less event on Dec 3
+        # counts as M-C, the regulation that most recently ended.
+        periods = [
+            {
+                "regulation": "M-C",
+                "run": 1,
+                "start": datetime(2026, 9, 9, 1, 59, tzinfo=timezone.utc),
+                "end": datetime(2026, 12, 2, 1, 59, tzinfo=timezone.utc),
+            },
+            {
+                "regulation": "M-D",
+                "run": 1,
+                "start": datetime(2026, 12, 5, 1, 59, tzinfo=timezone.utc),
+                "end": datetime(2027, 3, 3, 1, 59, tzinfo=timezone.utc),
+            },
+        ]
+        self.tournaments = [
+            {"id": "gap-event", "name": "Champions Collective #23", "date": "2026-12-03T17:00:00.000Z"},
+        ]
+        self.standings_map = {
+            "gap-event": [{"placing": 1, "decklist": [{"id": "sneasler", "name": "Sneasler"}]}],
+        }
+        summary = self._select(regulation="M-C", periods_fetcher=lambda: periods)
+        self.assertEqual(summary["event_count"], 1)
+        self.assertEqual(summary["usable_sheets"], 1)
+        self.assertEqual(summary["rows"][0]["pokemon_id"], "sneasler")
+
 
 class CliDispatchTests(unittest.TestCase):
     """usage.main dispatch: --regulation and --events trigger the
@@ -295,29 +418,69 @@ class CliDispatchTests(unittest.TestCase):
         self.csv_path.unlink()
 
     def _run(self, argv):
-        """Run usage.main with mocked argv, selection, CSV export, stdout."""
+        """Run usage.main with mocked argv, selection, CSV export, stdout.
+
+        latest_regulation is mocked too: the CLI's default regulation is
+        auto-detected (shared with the dashboard), and the dispatch tests
+        stay offline.
+        """
         with mock.patch("sys.argv", ["usage.py"] + argv), \
              mock.patch.object(usage, "select_events", return_value=self.summary) as select, \
+             mock.patch.object(
+                 usage,
+                 "latest_regulation",
+                 return_value={
+                     "regulation": DEFAULT_REGULATION,
+                     "source": "default",
+                     "evidence": "mocked detection",
+                 },
+             ) as latest, \
              mock.patch.object(usage, "write_csv") as write, \
              mock.patch("sys.stdout", io.StringIO()) as stdout:
             usage.main()
-        return select, write, stdout.getvalue()
+        return select, write, stdout.getvalue(), latest
 
     def test_events_flag_selects_by_name(self):
-        select, _, output = self._run(["--events", "Pokestoppable #13"])
+        select, _, output, _ = self._run(["--events", "Pokestoppable #13"])
         self.assertEqual(select.call_args.kwargs["names"], ["Pokestoppable #13"])
         self.assertEqual(select.call_args.kwargs["regulation"], DEFAULT_REGULATION)
         self.assertIn("M-D | All standings entries | pooled usage", output)
         self.assertIn("5 usable team sheets from 2 events", output)
 
+    def test_events_without_regulation_uses_the_detected_latest(self):
+        # Without --regulation, the CLI shares the dashboard's default:
+        # whatever latest_regulation resolves to wins.
+        with mock.patch("sys.argv", ["usage.py", "--events", "Pokestoppable #13"]), \
+             mock.patch.object(usage, "select_events", return_value=self.summary) as select, \
+             mock.patch.object(
+                 usage,
+                 "latest_regulation",
+                 return_value={
+                     "regulation": "M-C",
+                     "source": "detection",
+                     "evidence": "2 of 3 most recent VGC events",
+                 },
+             ), \
+             mock.patch("sys.stdout", io.StringIO()) as stdout:
+            usage.main()
+        self.assertEqual(select.call_args.kwargs["regulation"], "M-C")
+        self.assertIn("M-C | All standings entries | pooled usage", stdout.getvalue())
+        self.assertIn("2 of 3 most recent VGC events", stdout.getvalue())
+
+    def test_explicit_regulation_skips_detection(self):
+        # A manual --regulation always wins and never touches the network.
+        select, _, _, latest = self._run(["--regulation", "M-C"])
+        self.assertEqual(latest.call_args_list, [])
+        self.assertEqual(select.call_args.kwargs["regulation"], "M-C")
+
     def test_regulation_flag_picks_the_regulation(self):
-        select, _, output = self._run(["--regulation", "M-C"])
+        select, _, output, _ = self._run(["--regulation", "M-C"])
         self.assertEqual(select.call_args.kwargs["regulation"], "M-C")
         self.assertIsNone(select.call_args.kwargs["names"])
         self.assertIn("M-C | All standings entries | pooled usage", output)
 
     def test_events_and_regulation_together(self):
-        select, _, output = self._run(
+        select, _, output, _ = self._run(
             ["--regulation", "M-C", "--events", "Chaos League Sunday Slam #120"]
         )
         self.assertEqual(
@@ -327,27 +490,27 @@ class CliDispatchTests(unittest.TestCase):
         self.assertIn("M-C | All standings entries | pooled usage", output)
 
     def test_selection_writes_to_the_default_store(self):
-        select, _, _ = self._run(["--events", "Pokestoppable #13"])
+        select, _, _, _ = self._run(["--events", "Pokestoppable #13"])
         self.assertEqual(select.call_args.kwargs["db_path"], DEFAULT_DB_PATH)
 
     def test_top_cut_flag_reaches_the_selection(self):
-        select, _, output = self._run(["--events", "Pokestoppable #13", "--top-cut", "4"])
+        select, _, output, _ = self._run(["--events", "Pokestoppable #13", "--top-cut", "4"])
         self.assertEqual(select.call_args.kwargs["top_cut"], 4)
         self.assertIn("Top 4 | pooled usage", output)
 
     def test_limit_flag_truncates_terminal_rows(self):
-        _, _, output = self._run(["--regulation", "M-C", "--limit", "1"])
+        _, _, output, _ = self._run(["--regulation", "M-C", "--limit", "1"])
         self.assertIn("Sneasler", output)
         self.assertNotIn("Garchomp", output)
 
     def test_csv_flag_writes_the_full_ranking(self):
-        _, write, output = self._run(["--regulation", "M-C", "--csv", str(self.csv_path)])
+        _, write, output, _ = self._run(["--regulation", "M-C", "--csv", str(self.csv_path)])
         self.assertEqual(write.call_args.args[1], self.summary["rows"])
         self.assertIn("Saved 3 rows", output)
 
     def test_empty_rows_skip_the_csv_export(self):
         self.summary["rows"] = []
-        _, write, output = self._run(["--regulation", "M-C", "--csv", str(self.csv_path)])
+        _, write, output, _ = self._run(["--regulation", "M-C", "--csv", str(self.csv_path)])
         self.assertEqual(write.call_args_list, [])
         self.assertIn("No usage to report", output)
 

@@ -13,7 +13,7 @@ import unittest
 from pathlib import Path
 
 from storage import get_event_info, get_pool_stats, init_db, list_event_ids
-from usage import pooled_usage_from_store, select_events
+from usage import extract_regulation, pooled_usage_from_store, select_events
 
 TOURNAMENT_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "tournaments.json"
 STANDINGS_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "standings.json"
@@ -36,13 +36,14 @@ class _FakeFetchers:
         self.tournaments = tournaments
         self.standings_map = standings
 
-    def listing(self, regulation, limit, page):
-        """Fake fetcher: the regulation's fixture entries on page 1, empty
-        beyond it. The real endpoint filters by format server-side, so the
-        fake mirrors that contract."""
+    def listing(self, limit, page):
+        """Fake fetcher: the full fixture listing on page 1, empty beyond
+        it. The real endpoint applies no format filter — organizers file
+        most events under CUSTOM — so select_events matches regulation
+        tokens in event names; the fake serves the unfiltered listing."""
         if page != 1:
             return []
-        return [entry for entry in self.tournaments if entry["format"] == regulation]
+        return self.tournaments
 
     def details(self, event_id):
         """Fake fetcher: the fixture's listing entry for that ID."""
@@ -56,6 +57,11 @@ class _FakeFetchers:
     def standings(self, event_id):
         """Fake fetcher: the fixture's standings for that ID."""
         return self.standings_map[event_id]
+
+    def periods(self):
+        """Fake fetcher: no official schedule. Every fixture event names
+        its regulation, so none need date classification."""
+        return []
 
 
 class SelectEventsFixtureTests(unittest.TestCase):
@@ -75,6 +81,7 @@ class SelectEventsFixtureTests(unittest.TestCase):
 
     def _select(self, **kwargs):
         """Run select_events with the fake fetchers and the test store."""
+        kwargs.setdefault("periods_fetcher", self.fetchers.periods)
         return select_events(
             db_path=self.db_path,
             listing_fetcher=self.fetchers.listing,
@@ -94,13 +101,19 @@ class SelectEventsFixtureTests(unittest.TestCase):
         self.assertEqual(summary["eligible_entries"], 10)
         self.assertEqual(summary["usable_sheets"], 7)
 
-    def test_import_stores_format_as_regulation(self):
+    def test_import_stores_regulation(self):
         self._select(regulation="M-D")
         conn = init_db(self.db_path)
         try:
+            # The regulation comes from each event's name token: the
+            # fixture's #121 is filed under format=CUSTOM (as real recent
+            # events are) and still stores as M-D.
             md_entries = [
-                entry for entry in self.tournaments if entry["format"] == "M-D"
+                entry
+                for entry in self.tournaments
+                if extract_regulation(entry["name"]) == "M-D"
             ]
+            self.assertEqual(len(md_entries), 3)
             for entry in md_entries:
                 info = get_event_info(conn, entry["id"])
                 self.assertIsNotNone(info)
@@ -151,6 +164,7 @@ class PooledUsageFromStoreTests(unittest.TestCase):
             regulation="M-D",
             db_path=self.db_path,
             listing_fetcher=self.fetchers.listing,
+            periods_fetcher=self.fetchers.periods,
             details_fetcher=self.fetchers.details,
             standings_fetcher=self.fetchers.standings,
         )
@@ -210,6 +224,7 @@ class PooledUsageFromStoreTests(unittest.TestCase):
             regulation="M-C",
             db_path=self.db_path,
             listing_fetcher=self.fetchers.listing,
+            periods_fetcher=self.fetchers.periods,
             details_fetcher=self.fetchers.details,
             standings_fetcher=self.fetchers.standings,
         )

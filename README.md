@@ -1,12 +1,12 @@
 # Statikyu
 
-A Python CLI for exploring which Pokémon appear on published competitive team sheets and who their most common teammates are. It analyzes a single Limitless tournament or pools events from one regulation, and can export the full ranking to CSV.
+A Python CLI and Streamlit dashboard for exploring which Pokémon appear on published competitive team sheets and who their most common teammates are. It analyzes a single Limitless tournament or pools events from one regulation, and can export the full ranking to CSV.
 
-**Project status:** Single-event usage and teammate analysis and multi-event pooled selection are working. A dashboard and team-building tools are planned in the [roadmap](ROADMAP.md).
+**Project status:** Single-event usage and teammate analysis, multi-event pooled selection, and the Streamlit dashboard are working. Team-building tools are planned in the [roadmap](ROADMAP.md).
 
 ## Quick start
 
-Open a terminal in the folder containing `usage.py`. Requires Python 3.12+. The CLI uses only the standard library, so running it needs no packages; `pyproject.toml` declares `streamlit` for the planned Streamlit dashboard. If `python` doesn't work, try `python3` on macOS/Linux or `py` on Windows.
+Open a terminal in the folder containing `usage.py`. Requires Python 3.12+. The CLI uses only the standard library, so running it needs no packages; the dashboard additionally needs `streamlit` (`pip install -e .` or `pip install streamlit`). If `python` doesn't work, try `python3` on macOS/Linux or `py` on Windows.
 
 ```sh
 # Run offline: rank teammates on the included sample.
@@ -20,7 +20,16 @@ python usage.py --teammates sneasler --top-cut 8 --limit 5 --csv teammates.csv
 
 # Pool usage across every event in the M-D regulation.
 python usage.py --regulation M-D --top-cut 8
+
+# Serve the dashboard.
+streamlit run app.py
 ```
+
+## Dashboard
+
+`streamlit run app.py` opens the dashboard over the same shared analytics the CLI uses, so the two match for the same selection. The sidebar offers a regulation filter, an event multi-select, and an All / Top 8 cut; an **Import / Refresh events** button fetches and stores the selected events. The main view shows a usage bar chart, a sortable table, a teammate panel, and the source, event count, and usable-sheet count.
+
+The regulation filter defaults to the **latest regulation**, resolved from the official schedule first: Bulbapedia's [Regulation Sets in Pokémon Champions](https://bulbapedia.bulbagarden.net/wiki/Regulation_Sets_in_Pok%C3%A9mon_Champions) page, read through its MediaWiki API, gives every run's active period, and the run governing now wins. An instant between two runs counts as the run that **most recently ended** — an event between M-C's end and M-D's start counts as M-C — and so does one after the last listed run. If the schedule is unreachable, or now falls outside its coverage — before its first run, or past its last listed run, where the wiki has not caught up with a newly launched regulation — the filter falls back to majority vote across the regulation tokens (`M-<letter>`, in any spelling — `M-D`, `M_D`, `M/D`, `MD`) carried by the up-to-10 most recent VGC event names; the API's `format` field is ignored because organizers file most recent events under `format=CUSTOM`. Pool selection matches the same way: an event's name token when it carries one, else its date against the schedule; token-less events are skipped when the schedule is unreachable. If the listing can't be read either, detection falls back to the newest stored event's regulation, then to `M-D`. The chosen source and the detection evidence (e.g. `official schedule: M-D Run 1 active 2026-12-02 to 2027-03-03 (Bulbapedia)`) are shown under the filters. Events are stored in `data/statikyu.db` (gitignored); re-importing is idempotent.
 
 In the offline example, Garchomp and Rillaboom each appear on **1 of 2 Sneasler teams (50%)**. The other usable sheet does not contain Sneasler, so it does not enter the teammate denominator.
 
@@ -34,7 +43,7 @@ The default live event is the [Chaos League Sunday Slam #120](https://play.limit
 | `--top-cut N` | Only include entries with reported placings from 1 through N. |
 | `--limit N` | Limit terminal rows; defaults to 10. |
 | `--csv PATH` | Export all rows for the selected analysis, regardless of `--limit`, when results are available. |
-| `--regulation FORMAT` | Select a multi-event pool by regulation, such as `M-D` (the default). Cannot be combined with `--event` or `--from-file`. |
+| `--regulation FORMAT` | Select a multi-event pool by regulation token, such as `M-D` (spelled `MD`, `M_D`, or `M/D` likewise). Matching reads the token in each event's name, or its date against the official schedule for names without one; the API's `format` filter is not used. When omitted, defaults to the latest regulation (official schedule first; see the Dashboard section; fallback: newest stored event, then `M-D`); the detection evidence is printed. Cannot be combined with `--event` or `--from-file`. |
 | `--events NAME ...` | Select specific events by name within the regulation's listing. Cannot be combined with `--event` or `--from-file`. |
 
 ## Data source
@@ -44,7 +53,8 @@ The live source is the [Limitless Play tournament API](https://docs.limitlesstcg
 ## Project layout and tests
 
 ```text
-usage.py                  # Fetch standings, calculate rankings, export CSV
+usage.py                  # CLI: fetch standings, calculate rankings, export CSV
+app.py                    # Streamlit dashboard (presentation over the shared analytics)
 analytics.py              # Usage, teammate, and pooled-usage analytics shared by CLI and dashboard
 storage.py                # SQLite storage layer (ingest, query snapshots)
 schema.sql                # SQLite schema for events, entries, and sheets
@@ -60,6 +70,7 @@ tests/
     test_storage.py       # SQLite ingest, query, and pool statistics tests
     test_cli.py           # Multi-event selection flags and CLI dispatch tests
     test_import.py        # Fixture-driven selection and pooled-usage tests
+    test_dashboard.py     # Latest-regulation detection and CLI/dashboard parity tests
 ROADMAP.md                # Milestones and planned architecture
 ```
 

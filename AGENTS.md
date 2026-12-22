@@ -13,3 +13,7 @@ Default five canonical triage labels: needs-triage, needs-info, ready-for-agent,
 ### Domain docs
 
 Single-context layout: `GLOSSARY.md` and `docs/adr/` live at the repo root. See `docs/agents/domain.md`.
+
+### Verification
+
+Tests are stdlib-only and offline: `python -m unittest discover -s tests`. See README "Project layout and tests".

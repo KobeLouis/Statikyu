@@ -50,15 +50,15 @@ def _load_teammates(db_path, selected, target_id, top_cut):
         conn.close()
 
 
-@st.cache_data(show_spinner=False)
+@st.cache_data(show_spinner=False, ttl=300)
 def _load_shared_state(db_path):
     """Cached store read: detection, stored regulations, and event metadata.
 
     latest_regulation can hit the network (the Bulbapedia schedule, the
     Limitless listing), so it must not run on every Streamlit rerun —
-    every sidebar interaction reruns the script. The TTL bounds how
-    stale a detection can get; the import button clears the cache and
-    reruns, so a fresh import is always reflected immediately.
+    every sidebar interaction reruns the script. The 5-minute TTL bounds
+    how stale a detection can get; the import button clears the cache
+    and reruns, so a fresh import is always reflected immediately.
     """
     conn = init_db(db_path)
     try:

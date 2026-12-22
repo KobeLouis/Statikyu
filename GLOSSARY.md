@@ -1,6 +1,6 @@
 # Statikyu
 
-Statikyu analyzes team sheets published at Limitless VGC (Pokémon Champions) tournaments, computing species usage and teammate co-occurrence. This glossary defines the domain vocabulary shared by the CLI, the dashboard, and the docs.
+Statikyu analyzes team sheets published at Limitless VGC (Pokémon Champions) tournaments, computing species usage, teammate co-occurrence, and loadout detail statistics. This glossary defines the domain vocabulary shared by the CLI, the dashboard, and the docs.
 
 ## Events and standings
 
@@ -31,7 +31,7 @@ The published list of Pokémon a participant brought to an event; the Limitless 
 _Avoid_: decklist (outside API references), lineup, roster
 
 **Species**:
-A Pokémon species identified by its lowercase ID string (e.g. `sneasler`) — the Limitless API's `id` field; its display name falls back to the ID when the API omits one. The unit every usage and teammate statistic counts, counted at most once per **Team sheet**.
+A Pokémon species identified by its lowercase ID string (e.g. `sneasler`) — the Limitless API's `id` field; its display name falls back to the ID when the API omits one. The unit every usage and teammate statistic counts, counted at most once per **Team sheet**. Form variants carry their own IDs (e.g. `ninetales-alola`, `arcanine-hisui`) and count as distinct **Species** from their base form.
 _Avoid_: Pokémon (for the abstract species), mon
 
 **Valid Pokémon**:
@@ -39,7 +39,7 @@ A **Team sheet** slot carrying a non-empty **Species** ID; a **Team sheet** with
 _Avoid_: valid slot, filled slot
 
 **Usable sheet**:
-A **Team sheet** with at least one **Valid Pokémon**; the denominator for usage and teammate percentages.
+A **Team sheet** with at least one **Valid Pokémon**; the denominator for usage, teammate, and loadout percentages.
 _Avoid_: valid team
 
 **Eligible entry**:
@@ -49,6 +49,36 @@ _Avoid_: counted entries
 **Published teams**:
 The count of **Usable sheets** in the **Cohort**.
 _Avoid_: teams, decks
+
+## Slot details
+
+**Loadout**:
+The **Item**, **Ability**, **Nature**, and **Moves** reported on a **Valid Pokémon** — the per-slot detail a **Team sheet** carries beyond the **Species** itself.
+_Avoid_: build (reserved for team construction), kit
+
+**Item**:
+The held item reported on a **Valid Pokémon** (the Limitless API's `item`, e.g. `Choice Scarf`).
+_Avoid_: gear, equipment
+
+**Mega Stone**:
+An **Item** enabling Mega Evolution for a **Species**. Usable by the species the stone is named after and by that species' non-regional forms (`floette-eternal` holds `Floettite`, `tatsugiri-droopy` holds `Tatsugirinite`); regional variant **Species** have no stone. For every other **Species** the item does nothing, so spreads count it like any **Item**.
+_Avoid_: mega rock, stone (alone)
+
+**Mega form**:
+A battle form a **Species** can Mega Evolve into, chosen at battle time by the held **Mega Stone** and never reported as a separate **Species** on the **Team sheet**. The plain stone enables the base Mega form; a stone with a form suffix (`Absolite Z`, `Raichunite X`) enables an alternate Mega form. A species introduced with several Mega forms has only alternates — Raichu's `Raichunite X` / `Raichunite Y`, with no base — while one that gained alternates later can have both (Absol: `Absolite` + `Absolite Z`). Sheet-side Mega-form statistics count reported **Items**, not slots.
+_Avoid_: mega evolution (the mechanic itself), mega species
+
+**Ability**:
+The Ability reported on a **Valid Pokémon** (the API's `ability`, e.g. `Snow Warning`).
+_Avoid_: skill, passive
+
+**Nature**:
+The Nature reported on a **Valid Pokémon** (the API's `nature`, e.g. `Jolly`). Five of the 25 Natures — Hardy, Docile, Bashful, Quirky, Serious — change no stats and are statistically equivalent: spreads and sets group them into one Neutral slice, while displays still show the exact Nature as reported.
+_Avoid_: personality
+
+**Move**:
+One of the moves reported on a **Valid Pokémon** (the API's `attacks`, e.g. `Wave Crash`).
+_Avoid_: attack (the API's spelling), skill
 
 ## Analysis
 
@@ -61,8 +91,16 @@ _Avoid_: pick rate, meta share
 _Avoid_: average usage, mean usage
 
 **Target species**:
-The **Species** a teammate analysis asks about, given as a **Species** ID (e.g. `--teammates sneasler`). Its **Usable sheet** count is the teammate-percentage denominator.
+The **Species** an analysis asks about — teammate or loadout — given as a **Species** ID (e.g. `--teammates sneasler`). Its **Usable sheet** count is the denominator for teammate and loadout percentages.
 _Avoid_: focus Pokémon, main
+
+**Loadout spread**:
+The distribution of one **Loadout** attribute across a **Target species**' **Usable sheets**. **Item**, **Ability**, and **Nature** give each sheet exactly one slice, so their shares sum to 100%; a **Move** spread instead counts the sheets containing each move — four per sheet, counted like **Teammate** percentages — so its shares can sum past 100%. Sheets not reporting an attribute are excluded from that attribute's denominator, and every spread states its own sample size. Reported values count as-is: Statikyu does not judge whether an item, ability, nature, or move is legal for the species — a legality checker, if ever added, is where that enforcement lives, and entries are presumed legal since illegal ones would be disqualified at the event.
+_Avoid_: EV spread (EVs are not captured), breakdown, distribution
+
+**Set**:
+A **Target species** paired with a **Loadout** — **Item**, **Ability**, **Nature**, and four **Moves** — as one analysis unit; the unit set popularity counts. Move order does not affect identity: reported order is not a reliable signal, matching neither in-game move order nor any agreed convention. Set popularity is a **Target species**' share of its **Usable sheets** running that set.
+_Avoid_: build (reserved for team construction), comp, configuration
 
 **Teammate**:
 A **Species** appearing on the same **Usable sheet** as a **Target species**, excluding the **Target species** itself.

@@ -251,6 +251,60 @@ class SelectEventsTests(unittest.TestCase):
         with self.assertRaises(ValueError) as ctx:
             self._select(names=["Nonexistent Event"])
         self.assertIn("Nonexistent Event", str(ctx.exception))
+        # The inline listing is fully scanned, so the error must not
+        # hint at a scan-cap truncation.
+        self.assertNotIn("scan stopped", str(ctx.exception))
+
+    def test_unmatched_name_under_the_scan_cap_hints_at_truncation(self):
+        # The scan stops after MAX_LISTING_SCAN events; a name that
+        # matches nothing then hints the listing was truncated instead
+        # of claiming the event is absent.
+        crowded = [
+            {
+                "id": f"filler-{i}",
+                "name": f"Filler {i} (M-D)",
+                "date": "2026-01-01T00:00:00.000Z",
+            }
+            for i in range(usage.MAX_LISTING_SCAN)
+        ]
+
+        def paged(limit, page):
+            return crowded[(page - 1) * usage.LISTING_LIMIT : page * usage.LISTING_LIMIT]
+
+        with self.assertRaises(ValueError) as ctx:
+            select_events(
+                regulation="M-D",
+                names=["Nonexistent Event"],
+                db_path=self.db_path,
+                listing_fetcher=paged,
+                periods_fetcher=self.fetchers.periods,
+                details_fetcher=self.fetchers.details,
+                standings_fetcher=self.fetchers.standings,
+            )
+        message = str(ctx.exception)
+        self.assertIn("Nonexistent Event", message)
+        self.assertIn(str(usage.MAX_LISTING_SCAN), message)
+
+    def test_details_without_name_fall_back_to_the_listing_name(self):
+        from storage import get_event_info, init_db
+
+        # A details response lacking a name must not store None: the
+        # listing entry's name is the fallback.
+        def nameless_details(event_id):
+            entry = next(e for e in self.fetchers.tournaments if e["id"] == event_id)
+            return {"date": entry["date"], "format": entry["format"]}
+
+        self.fetchers.details = nameless_details
+        self._select(regulation="M-D")
+        conn = init_db(self.db_path)
+        try:
+            by_name = {entry["name"]: entry for entry in self.fetchers.tournaments}
+            entry = by_name["Pokestoppable #13 (M-D)"]
+            info = get_event_info(conn, entry["id"])
+            self.assertIsNotNone(info)
+            self.assertEqual(info["name"], entry["name"])
+        finally:
+            conn.close()
 
     def test_invalid_regulation_raises_valueerror(self):
         with self.assertRaises(ValueError):

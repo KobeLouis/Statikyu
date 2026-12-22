@@ -485,6 +485,35 @@ def resolve_event_ids(
     return resolved
 
 
+def _fetch_schedule_periods(
+    periods_fetcher: Callable[[], list[dict[str, Any]]],
+) -> list[dict[str, Any]]:
+    """Fetch the official regulation schedule, best effort.
+
+    Both latest-regulation detection and pool selection treat the
+    schedule as best effort: when it is unreachable (URLError/OSError)
+    or malformed (ValueError, e.g. a moved Bulbapedia page), they fall
+    through to their next source — name-token detection and stored
+    events for detection, skipping token-less events for pool
+    selection. Returns the parsed periods, or an empty list when the
+    schedule is unavailable.
+
+    Args:
+        periods_fetcher: Callable () -> regulation periods, e.g.
+            fetch_regulation_periods.
+
+    Returns:
+        A list of period dicts, possibly empty.
+    """
+    try:
+        periods = periods_fetcher()
+        if not isinstance(periods, list):
+            raise ValueError("Expected a list of regulation periods.")
+        return periods
+    except (URLError, OSError, ValueError):
+        return []
+
+
 def latest_regulation(
     conn: sqlite3.Connection | None = None,
     listing_fetcher: Callable[[int], list[dict[str, Any]]] = fetch_recent_vgc_events,
@@ -535,10 +564,11 @@ def latest_regulation(
     # to the end of its last listed run: past that it has not caught up
     # with the newest regulation, so a past-the-last moment — like any
     # other schedule failure — falls through to name-token detection.
-    try:
-        periods = periods_fetcher()
-        if not isinstance(periods, list):
-            raise ValueError("Expected a list of regulation periods.")
+    # Best effort: an empty result means the schedule was unreachable,
+    # malformed, or yielded no periods, and detection falls through to
+    # name-token detection.
+    periods = _fetch_schedule_periods(periods_fetcher)
+    if periods:
         now = datetime.now(timezone.utc)
         period = period_for_date(periods, now)
         ends = [
@@ -558,9 +588,6 @@ def latest_regulation(
                     f"active {start:%Y-%m-%d} to {end:%Y-%m-%d} (Bulbapedia)"
                 ),
             }
-    except (URLError, OSError, ValueError):
-        # Schedule unavailable: fall through to name-token detection.
-        pass
 
     # ------------------------------------------------------- live detection
     try:
@@ -649,8 +676,10 @@ def pooled_usage_from_store(
 ) -> tuple[int, int, list[dict[str, Any]]]:
     """Compute pooled species usage across the stored events of one regulation.
 
-    Reconstructs each stored event's standings via storage.get_standings
-    and pools them via analytics.calculate_pooled_usage. Each species'
+    Lists the regulation's stored event IDs and delegates to
+    pooled_usage_for_events, which reconstructs each stored event's
+    standings via storage.get_standings and pools them via
+    analytics.calculate_pooled_usage. Each species'
     total team count is divided by the total usable sheets across every
     event, not an average of the per-event percentages. The top cut
     applies per entry across events. Idempotent: the pooled numbers
@@ -669,9 +698,9 @@ def pooled_usage_from_store(
         A 3-tuple of (eligible_entries, usable_sheets, rows) with the
         same shape as calculate_usage.
     """
-    event_ids = list_event_ids(conn, regulation=regulation)
-    events = [get_standings(conn, event_id) for event_id in event_ids]
-    return calculate_pooled_usage(events, top_cut)
+    return pooled_usage_for_events(
+        conn, list_event_ids(conn, regulation=regulation), top_cut=top_cut
+    )
 
 
 def pooled_usage_for_events(
@@ -757,9 +786,9 @@ def select_events(
     reachable. The API's format= filter is not used because organizers
     file most recent events under format=CUSTOM. A regulation code given
     as MD or M_D normalizes to the canonical M-<letter> form. Pass
-    ``names`` to
-    import only the named events, resolved to their tournament IDs within
-    the regulation's events via resolve_event_ids; pass None to import
+    ``names`` to import only the named events, resolved to their
+    tournament IDs within the regulation's events via
+    resolve_event_ids; pass None to import
     every scanned event of that regulation. Each selected event's details
     and standings are ingested via storage.ingest_event with the chosen
     regulation stored as its regulation, and pooled usage is computed
@@ -794,7 +823,8 @@ def select_events(
         ValueError: If regulation is not a non-empty string without
             whitespace, names is not a list of non-empty strings, a
             listing entry lacks an id or name, or a requested name
-            matches no event in the regulation.
+            matches no event in the regulation (the error notes when
+            the MAX_LISTING_SCAN cap may have hidden the event).
         OSError: If the store directory cannot be created.
         URLError: If the network request fails.
     """
@@ -817,12 +847,7 @@ def select_events(
     # Best effort: the official schedule (Bulbapedia) lets events whose
     # names carry no regulation token be classified by their date. When
     # the schedule is unavailable, token-less events are skipped.
-    try:
-        periods = periods_fetcher()
-        if not isinstance(periods, list):
-            raise ValueError("Expected a list of regulation periods.")
-    except (URLError, OSError, ValueError):
-        periods = []
+    periods = _fetch_schedule_periods(periods_fetcher)
 
     # Page until the listing is exhausted or the scan cap is reached; keep
     # only the events classified as the regulation.
@@ -856,22 +881,39 @@ def select_events(
             break
         page += 1
 
+    # The scan stops at MAX_LISTING_SCAN events; a full last page means
+    # deeper listing pages may still exist, so an unmatched name should
+    # hint at the truncation instead of claiming the event is absent.
+    truncated = scanned >= MAX_LISTING_SCAN and len(listing) == LISTING_LIMIT
+
     if names is not None:
-        event_ids = resolve_event_ids(regulated, names)
+        try:
+            event_ids = resolve_event_ids(regulated, names)
+        except ValueError as error:
+            if truncated:
+                raise ValueError(
+                    f"{error} The scan stopped after {MAX_LISTING_SCAN} "
+                    f"recent listing events; the event may sit deeper in "
+                    f"the listing."
+                ) from error
+            raise
     else:
         # Import every event in the regulation's listing.
         event_ids = [entry["id"] for entry in regulated]
 
-    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+    # storage.init_db creates the store's parent directory.
     conn = init_db(db_path)
     try:
         usable_sheets = 0
         # Sorted order keeps the import deterministic.
+        # The details response is authoritative, but fall back to the
+        # listing entry's name when the details carry none.
+        listing_names = {entry["id"]: entry["name"] for entry in regulated}
         for event_id in sorted(event_ids):
             details = details_fetcher(event_id)
             standings = standings_fetcher(event_id)
             metadata = {
-                "name": details.get("name"),
+                "name": details.get("name") or listing_names.get(event_id),
                 "date": details.get("date"),
                 "regulation": regulation,
                 "source_url": f"{TOURNAMENT_URL_ROOT}/{event_id}",
@@ -947,7 +989,7 @@ def main():
     parser.add_argument("--csv", type=Path, metavar="PATH", help="Export the full ranking to CSV")
     parser.add_argument(
         "--regulation",
-        metavar="FORMAT",
+        metavar="TOKEN",
         help="Pick the regulation for event selection, such as M-D "
         "(default: the auto-detected latest regulation)",
     )

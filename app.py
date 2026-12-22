@@ -50,6 +50,29 @@ def _load_teammates(db_path, selected, target_id, top_cut):
         conn.close()
 
 
+@st.cache_data(show_spinner=False)
+def _load_shared_state(db_path):
+    """Cached store read: detection, stored regulations, and event metadata.
+
+    latest_regulation can hit the network (the Bulbapedia schedule, the
+    Limitless listing), so it must not run on every Streamlit rerun —
+    every sidebar interaction reruns the script. The TTL bounds how
+    stale a detection can get; the import button clears the cache and
+    reruns, so a fresh import is always reflected immediately.
+    """
+    conn = init_db(db_path)
+    try:
+        detection = latest_regulation(conn=conn)
+        regulations = list_regulations(conn)
+        stored_events = {
+            event_id: get_event_info(conn, event_id)
+            for event_id in list_event_ids(conn)
+        }
+        return detection, regulations, stored_events
+    finally:
+        conn.close()
+
+
 def _event_label(info):
     """Format a stored event's metadata as a selector label."""
     name = info["name"] or info["event_id"]
@@ -58,16 +81,7 @@ def _event_label(info):
 
 
 # ------------------------------------------------------------ shared state
-conn = init_db(DEFAULT_DB_PATH)
-try:
-    detection = latest_regulation(conn=conn)
-    regulations = list_regulations(conn)
-    stored_events = {
-        event_id: get_event_info(conn, event_id)
-        for event_id in list_event_ids(conn)
-    }
-finally:
-    conn.close()
+detection, regulations, stored_events = _load_shared_state(DEFAULT_DB_PATH)
 
 # --------------------------------------------------------------- filters
 st.sidebar.header("Filters")

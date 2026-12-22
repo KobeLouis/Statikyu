@@ -5,11 +5,15 @@ Domain terms for the Statikyu project. Add terms here as the domain evolves.
 | Term | Definition |
 | --- | --- |
 | Event | A completed Limitless tournament, identified by its tournament ID. |
+| Entry | One row of an event's standings: one participant's Placing and the Team sheet they published. |
+| Placing | The rank a participant reported at an event, 1 being the winner; some Entries report none. |
+| Top cut | A filter including only Entries with reported Placings 1 through N. |
 | Team sheet | The published list of Pokémon a participant brought to an event; the Limitless API calls it a "decklist". |
-| Usable sheet | A team sheet with at least one valid Pokémon entry; the denominator for usage and teammate percentages. |
-| Published teams | The count of usable team sheets in a cohort. |
-| Top cut | A filter including only entries with reported placings 1 through N. |
-| Teammate | A species appearing on the same usable team sheet as a target species. |
+| Usable sheet | A Team sheet with at least one valid Pokémon; the denominator for usage and teammate percentages. |
+| Eligible entry | An Entry inside the Top cut — or every Entry when no Top cut applies — counted whether or not its Team sheet is usable. Always at least as many as usable sheets. |
+| Cohort | The Entries an analysis covers: every Entry of the selected event(s), narrowed by the Top cut. |
+| Published teams | The count of Usable sheets in the Cohort. |
+| Teammate | A species appearing on the same Usable sheet as a target species. |
 | Regulation | An event's format rules; events pooled together must share one regulation. Read from the event name's regulation token when the name carries one, else from the event's date against the regulation schedule; never from the API's format field, because organizers file most recent events under `format=CUSTOM`. |
 | Pooled usage | Usage computed from individual sheets across events (species counts divided by total usable sheets), not an average of per-event percentages. |
 | Event resolution | An event name mapped to its tournament ID via the recent VGC tournament listing (GET /tournaments?game=VGC, regulation matched by name); resolves the selection for multi-event import. |

@@ -16,4 +16,9 @@ Single-context layout: `GLOSSARY.md` and `docs/adr/` live at the repo root. See 
 
 ### Verification
 
-Tests are stdlib-only and offline: `python -m unittest discover -s tests`. See README "Project layout and tests".
+Tests are stdlib-only and offline: `python -m unittest discover -s tests`. See README "Project layout and tests". Run them with the system `python` directly — not `uv run` (it generates an untracked `uv.lock`); `pytest` is installed but the suite does not use it. If a tool or package is missing, suggest or ask before installing it.
+
+### Workspace hygiene
+
+- Never commit untracked files you did not create in the current session without asking first.
+- Keep `editor` `new_text` under ~5,000 characters; create large files in parts and read a file before editing it.

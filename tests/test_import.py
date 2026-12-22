@@ -1,6 +1,6 @@
-"""Tests for multi-event import and pooled usage from the snapshot store.
+"""Tests for event selection into the snapshot store and pooled usage queries.
 
-Seams under test: import_events and pooled_usage_from_store in usage.py,
+Seams under test: select_events and pooled_usage_from_store in usage.py,
 driven by injected fetchers serving tests/fixtures/tournaments.json and
 tests/fixtures/standings.json — recorded API response shapes taken from
 the Limitless developer docs. The fetch_* network seams stay untested
@@ -12,17 +12,14 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from storage import get_event_info, get_pool_stats, init_db
-from usage import import_events, pooled_usage_from_store
+from storage import get_event_info, get_pool_stats, init_db, list_event_ids
+from usage import pooled_usage_from_store, select_events
 
 TOURNAMENT_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "tournaments.json"
 STANDINGS_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "standings.json"
 
-MD_EVENT_NAMES = [
-    "Chaos League Sunday Slam #121",
-    "Pokestoppable #13",
-    "Williams VGC Online #9",
-]
+# The fixture's single M-C event (Chaos League Sunday Slam #120).
+MC_EVENT_ID = "6af8de97b2fccaf0272d2840"
 
 
 def _load_fixtures():
@@ -39,9 +36,13 @@ class _FakeFetchers:
         self.tournaments = tournaments
         self.standings_map = standings
 
-    def listing(self, limit, page):
-        """Fake fetcher: fixture on page 1, empty beyond it."""
-        return self.tournaments if page == 1 else []
+    def listing(self, regulation, limit, page):
+        """Fake fetcher: the regulation's fixture entries on page 1, empty
+        beyond it. The real endpoint filters by format server-side, so the
+        fake mirrors that contract."""
+        if page != 1:
+            return []
+        return [entry for entry in self.tournaments if entry["format"] == regulation]
 
     def details(self, event_id):
         """Fake fetcher: the fixture's listing entry for that ID."""
@@ -57,11 +58,10 @@ class _FakeFetchers:
         return self.standings_map[event_id]
 
 
-class ImportEventsTests(unittest.TestCase):
-    """import_events in usage.py: every requested M-D event name resolves
-    to its tournament ID, its details and standings are ingested via
-    storage.ingest_event, and the event's format is stored as its
-    regulation."""
+class SelectEventsFixtureTests(unittest.TestCase):
+    """select_events with recorded fixture data: every M-D event imports,
+    re-selection is idempotent, and the chosen regulation is stored with
+    each event's metadata."""
 
     def setUp(self):
         self.tournaments, self.standings = _load_fixtures()
@@ -73,42 +73,35 @@ class ImportEventsTests(unittest.TestCase):
     def tearDown(self):
         self.db_path.unlink()
 
-    def test_imports_all_resolved_md_events(self):
-        summary = import_events(
-            MD_EVENT_NAMES,
-            self.db_path,
-            fetch_listing=self.fetchers.listing,
-            fetch_details=self.fetchers.details,
-            fetch_standings=self.fetchers.standings,
+    def _select(self, **kwargs):
+        """Run select_events with the fake fetchers and the test store."""
+        return select_events(
+            db_path=self.db_path,
+            listing_fetcher=self.fetchers.listing,
+            details_fetcher=self.fetchers.details,
+            standings_fetcher=self.fetchers.standings,
+            **kwargs
         )
-        # Expected IDs come from the fixture, an independent source of
-        # truth, not from the implementation.
-        self.assertEqual(
-            summary["imported"],
-            {
-                "Chaos League Sunday Slam #121": "0123456789abcdef0123",
-                "Pokestoppable #13": "abcdef01234567890123",
-                "Williams VGC Online #9": "f0e9d8c7b6a543210987",
-            },
-        )
-        # Usable sheets: 3 + 2 + 2 = 7, the entries in each event with
-        # a valid decklist (worked example from the fixture data).
+
+    def test_imports_every_event_in_the_regulation(self):
+        summary = self._select(regulation="M-D")
+        self.assertEqual(summary["regulation"], "M-D")
+        # The fixture holds three M-D events and one M-C event; only the
+        # M-D events enter the pool.
         self.assertEqual(summary["event_count"], 3)
+        # Worked example from the fixture data: 7 usable sheets
+        # (3 + 2 + 2) from 10 eligible entries (4 + 3 + 3).
+        self.assertEqual(summary["eligible_entries"], 10)
         self.assertEqual(summary["usable_sheets"], 7)
 
     def test_import_stores_format_as_regulation(self):
-        import_events(
-            MD_EVENT_NAMES,
-            self.db_path,
-            fetch_listing=self.fetchers.listing,
-            fetch_details=self.fetchers.details,
-            fetch_standings=self.fetchers.standings,
-        )
+        self._select(regulation="M-D")
         conn = init_db(self.db_path)
         try:
-            by_name = {entry["name"]: entry for entry in self.tournaments}
-            for name in MD_EVENT_NAMES:
-                entry = by_name[name]
+            md_entries = [
+                entry for entry in self.tournaments if entry["format"] == "M-D"
+            ]
+            for entry in md_entries:
                 info = get_event_info(conn, entry["id"])
                 self.assertIsNotNone(info)
                 self.assertEqual(info["regulation"], "M-D")
@@ -122,29 +115,18 @@ class ImportEventsTests(unittest.TestCase):
         finally:
             conn.close()
 
-    def test_reimport_does_not_inflate_counts(self):
-        """Re-importing the same events must not inflate the counts:
-        import_events is idempotent because ingest_event upserts."""
-        first = import_events(
-            MD_EVENT_NAMES,
-            self.db_path,
-            fetch_listing=self.fetchers.listing,
-            fetch_details=self.fetchers.details,
-            fetch_standings=self.fetchers.standings,
-        )
-        second = import_events(
-            MD_EVENT_NAMES,
-            self.db_path,
-            fetch_listing=self.fetchers.listing,
-            fetch_details=self.fetchers.details,
-            fetch_standings=self.fetchers.standings,
-        )
+    def test_reselecting_does_not_inflate_counts(self):
+        """Re-selecting the same events must not inflate the counts:
+        select_events is idempotent because ingest_event upserts."""
+        first = self._select(regulation="M-D")
+        second = self._select(regulation="M-D")
         self.assertEqual(second["event_count"], first["event_count"])
         self.assertEqual(second["usable_sheets"], first["usable_sheets"])
-        # Worked example from the fixture data: 3 events, 10 entries
-        # (4 + 3 + 3), and 10 species rows (6 + 2 + 2).
+        self.assertEqual(second["rows"], first["rows"])
         conn = init_db(self.db_path)
         try:
+            # Worked example from the fixture data: 3 events, 10 entries
+            # (4 + 3 + 3), and 10 species rows (6 + 2 + 2).
             stats = get_pool_stats(conn)
             self.assertEqual(stats["event_count"], 3)
             self.assertEqual(stats["entry_count"], 10)
@@ -152,22 +134,12 @@ class ImportEventsTests(unittest.TestCase):
         finally:
             conn.close()
 
-    def test_invalid_names_raise_valueerror(self):
-        with self.assertRaises(ValueError):
-            import_events(
-                "not a list",
-                self.db_path,
-                fetch_listing=self.fetchers.listing,
-                fetch_details=self.fetchers.details,
-                fetch_standings=self.fetchers.standings,
-            )
-
 
 class PooledUsageFromStoreTests(unittest.TestCase):
     """pooled_usage_from_store in usage.py: species counts are divided by
-    the total usable sheets across every stored event, not an average of
-    per-event percentages, and the top cut applies per entry across
-    events."""
+    the total usable sheets across the pooled events, not an average of
+    per-event percentages, the top cut applies per entry across events,
+    and a scoped pool never mixes regulations."""
 
     def setUp(self):
         self.tournaments, self.standings = _load_fixtures()
@@ -175,12 +147,12 @@ class PooledUsageFromStoreTests(unittest.TestCase):
         fd = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
         self.db_path = Path(fd.name)
         fd.close()
-        import_events(
-            MD_EVENT_NAMES,
-            self.db_path,
-            fetch_listing=self.fetchers.listing,
-            fetch_details=self.fetchers.details,
-            fetch_standings=self.fetchers.standings,
+        select_events(
+            regulation="M-D",
+            db_path=self.db_path,
+            listing_fetcher=self.fetchers.listing,
+            details_fetcher=self.fetchers.details,
+            standings_fetcher=self.fetchers.standings,
         )
         self.conn = init_db(self.db_path)
 
@@ -189,7 +161,9 @@ class PooledUsageFromStoreTests(unittest.TestCase):
         self.db_path.unlink()
 
     def test_pooled_usage_divides_by_total_usable_sheets(self):
-        entries, sheets, rows = pooled_usage_from_store(self.conn)
+        entries, sheets, rows = pooled_usage_from_store(
+            self.conn, regulation="M-D"
+        )
         # Worked example from the fixture data: 10 eligible entries
         # (4 + 3 + 3) and 7 usable sheets (3 + 2 + 2) pooled together.
         self.assertEqual((entries, sheets), (10, 7))
@@ -213,7 +187,9 @@ class PooledUsageFromStoreTests(unittest.TestCase):
         self.assertNotEqual(rows[0]["usage_pct"], 55.56)
 
     def test_top_cut_applies_per_entry_across_events(self):
-        entries, sheets, rows = pooled_usage_from_store(self.conn, top_cut=1)
+        entries, sheets, rows = pooled_usage_from_store(
+            self.conn, top_cut=1, regulation="M-D"
+        )
         # Only the top-one finisher of each event enters the pool:
         # 3 eligible entries and 3 usable sheets.
         self.assertEqual((entries, sheets), (3, 3))
@@ -226,6 +202,35 @@ class PooledUsageFromStoreTests(unittest.TestCase):
         self.assertEqual(rows[1]["usage_pct"], 66.67)
         ids = [row["pokemon_id"] for row in rows]
         self.assertNotIn("garchomp", ids)
+
+    def test_pooling_is_scoped_to_one_regulation(self):
+        # Import the fixture's M-C event into the same store, then check
+        # that each scoped pool sees only its own regulation's events.
+        select_events(
+            regulation="M-C",
+            db_path=self.db_path,
+            listing_fetcher=self.fetchers.listing,
+            details_fetcher=self.fetchers.details,
+            standings_fetcher=self.fetchers.standings,
+        )
+        md_entries, md_sheets, _ = pooled_usage_from_store(
+            self.conn, regulation="M-D"
+        )
+        mc_entries, mc_sheets, mc_rows = pooled_usage_from_store(
+            self.conn, regulation="M-C"
+        )
+        all_entries, all_sheets, _ = pooled_usage_from_store(self.conn)
+        # The M-D pool is untouched by the M-C import; the M-C pool holds
+        # only the M-C event (3 entries, 2 usable sheets).
+        self.assertEqual((md_entries, md_sheets), (10, 7))
+        self.assertEqual((mc_entries, mc_sheets), (3, 2))
+        self.assertEqual((all_entries, all_sheets), (13, 9))
+        # Rillaboom and Sneasler each appear on 1 of the 2 M-C sheets.
+        by_id = {row["pokemon_id"]: row for row in mc_rows}
+        self.assertEqual(by_id["rillaboom"]["usage_pct"], 50.0)
+        self.assertEqual(by_id["sneasler"]["usage_pct"], 50.0)
+        # list_event_ids mirrors the scoping.
+        self.assertEqual(list_event_ids(self.conn, regulation="M-C"), [MC_EVENT_ID])
 
 
 if __name__ == "__main__":

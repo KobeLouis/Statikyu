@@ -31,5 +31,14 @@
       {"id": "sneasler", "name": "Sneasler"}
     ]},
     {"placing": 3, "participant_id": "williams-3"}
+  ],
+  "6af8de97b2fccaf0272d2840": [
+    {"placing": 1, "participant_id": "mc-1", "decklist": [
+      {"id": "rillaboom", "name": "Rillaboom"}
+    ]},
+    {"placing": 2, "participant_id": "mc-2", "decklist": [
+      {"id": "sneasler", "name": "Sneasler"}
+    ]},
+    {"placing": 3, "participant_id": "mc-3"}
   ]
 }

@@ -285,18 +285,30 @@ def get_pool_stats(conn: sqlite3.Connection) -> dict:
     }
 
 
-def list_event_ids(conn: sqlite3.Connection) -> list[str]:
-    """Return every stored event ID in sorted order.
+def list_event_ids(
+    conn: sqlite3.Connection,
+    regulation: str | None = None,
+) -> list[str]:
+    """Return stored event IDs in sorted order, optionally by regulation.
 
     Sorted order keeps pooled usage deterministic regardless of import
-    order.
+    order. Events stored under other regulations are excluded when
+    ``regulation`` is given, so a pooled query never mixes regulations.
 
     Args:
         conn: An active sqlite3.Connection.
+        regulation: Only include events whose stored regulation matches.
+            Pass None for every stored event.
 
     Returns:
         A sorted list of stored event IDs.
     """
     cursor = conn.cursor()
-    cursor.execute("SELECT event_id FROM events ORDER BY event_id")
+    if regulation is None:
+        cursor.execute("SELECT event_id FROM events ORDER BY event_id")
+    else:
+        cursor.execute(
+            "SELECT event_id FROM events WHERE regulation = ? ORDER BY event_id",
+            (regulation,),
+        )
     return [row[0] for row in cursor.fetchall()]

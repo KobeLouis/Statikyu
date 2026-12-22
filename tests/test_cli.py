@@ -111,9 +111,9 @@ class SelectEventsTests(unittest.TestCase):
         """Run select_events with the fake fetchers and the test store."""
         return select_events(
             db_path=self.db_path,
-            fetch_list=self.fetchers.listing,
-            fetch_details=self.fetchers.details,
-            fetch_standings=self.fetchers.standings,
+            listing_fetcher=self.fetchers.listing,
+            details_fetcher=self.fetchers.details,
+            standings_fetcher=self.fetchers.standings,
             **kwargs
         )
 
@@ -225,9 +225,9 @@ class SelectEventsTests(unittest.TestCase):
         summary = select_events(
             regulation=DEFAULT_REGULATION,
             db_path=self.db_path,
-            fetch_list=paged,
-            fetch_details=self.fetchers.details,
-            fetch_standings=self.fetchers.standings,
+            listing_fetcher=paged,
+            details_fetcher=self.fetchers.details,
+            standings_fetcher=self.fetchers.standings,
         )
         # Both M-D events live on pages 1 and 2, so selection fetches both
         # pages and then fetches page 3 to find the listing exhausted.
@@ -264,9 +264,9 @@ class SelectEventsTests(unittest.TestCase):
             select_events(
                 regulation=DEFAULT_REGULATION,
                 db_path=self.db_path,
-                fetch_list=broken,
-                fetch_details=self.fetchers.details,
-                fetch_standings=self.fetchers.standings,
+                listing_fetcher=broken,
+                details_fetcher=self.fetchers.details,
+                standings_fetcher=self.fetchers.standings,
             )
 
 class CliDispatchTests(unittest.TestCase):
@@ -366,6 +366,42 @@ class CliDispatchTests(unittest.TestCase):
         self.assertIn(
             "3 usable team sheets from 4 eligible standings entries", stdout.getvalue()
         )
+
+    def test_bare_events_flag_is_a_usage_error(self):
+        # nargs="+" rejects a bare --events instead of silently falling
+        # through to single-event mode.
+        with mock.patch("sys.argv", ["usage.py", "--events"]), \
+             mock.patch("sys.stderr", io.StringIO()):
+            with self.assertRaises(SystemExit) as ctx:
+                usage.main()
+        self.assertEqual(ctx.exception.code, 2)
+
+    def test_selection_flags_conflict_with_from_file(self):
+        sample = Path(__file__).resolve().parent.parent / "sample_standings.json"
+        # --from-file is ignored alongside the selection flags, so the CLI
+        # rejects the combination instead of silently dropping the file.
+        with mock.patch(
+            "sys.argv", ["usage.py", "--from-file", str(sample), "--regulation", "M-C"]
+        ), \
+             mock.patch("sys.stderr", io.StringIO()) as stderr, \
+             mock.patch.object(usage, "select_events") as select:
+            with self.assertRaises(SystemExit) as ctx:
+                usage.main()
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertEqual(select.call_args_list, [])
+        self.assertIn("cannot be combined", stderr.getvalue())
+
+    def test_selection_flags_conflict_with_event(self):
+        with mock.patch(
+            "sys.argv", ["usage.py", "--event", "abc123", "--events", "Pokestoppable #13"]
+        ), \
+             mock.patch("sys.stderr", io.StringIO()) as stderr, \
+             mock.patch.object(usage, "select_events") as select:
+            with self.assertRaises(SystemExit) as ctx:
+                usage.main()
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertEqual(select.call_args_list, [])
+        self.assertIn("cannot be combined", stderr.getvalue())
 
 
 if __name__ == "__main__":

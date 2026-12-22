@@ -1,8 +1,8 @@
 # Statikyu
 
-A Python CLI for exploring which Pokémon appear on published competitive team sheets and who their most common teammates are. It analyzes one Limitless tournament at a time and can export the full ranking to CSV.
+A Python CLI for exploring which Pokémon appear on published competitive team sheets and who their most common teammates are. It analyzes a single Limitless tournament or pools events from one regulation, and can export the full ranking to CSV.
 
-**Project status:** Single-event usage and teammate analysis are working. Multi-event analysis, a dashboard, and team-building tools are planned in the [roadmap](ROADMAP.md).
+**Project status:** Single-event usage and teammate analysis and multi-event pooled selection are working. A dashboard and team-building tools are planned in the [roadmap](ROADMAP.md).
 
 ## Quick start
 
@@ -17,6 +17,9 @@ python usage.py --csv usage.csv
 
 # Analyze Sneasler's teammates among the top eight finishers.
 python usage.py --teammates sneasler --top-cut 8 --limit 5 --csv teammates.csv
+
+# Pool usage across every event in the M-D regulation.
+python usage.py --regulation M-D --top-cut 8
 ```
 
 In the offline example, Garchomp and Rillaboom each appear on **1 of 2 Sneasler teams (50%)**. The other usable sheet does not contain Sneasler, so it does not enter the teammate denominator.
@@ -31,6 +34,8 @@ The default live event is the [Chaos League Sunday Slam #120](https://play.limit
 | `--top-cut N` | Only include entries with reported placings from 1 through N. |
 | `--limit N` | Limit terminal rows; defaults to 10. |
 | `--csv PATH` | Export all rows for the selected analysis, regardless of `--limit`, when results are available. |
+| `--regulation FORMAT` | Select a multi-event pool by regulation, such as `M-D` (the default). Cannot be combined with `--event` or `--from-file`. |
+| `--events NAME ...` | Select specific events by name within the regulation's listing. Cannot be combined with `--event` or `--from-file`. |
 
 ## Data source
 
@@ -53,6 +58,8 @@ tests/
     test_analytics.py     # Shared analytics and CLI re-export tests
     test_usage.py         # Offline calculation and CLI tests
     test_storage.py       # SQLite ingest, query, and pool statistics tests
+    test_cli.py           # Multi-event selection flags and CLI dispatch tests
+    test_import.py        # Fixture-driven selection and pooled-usage tests
 ROADMAP.md                # Milestones and planned architecture
 ```
 

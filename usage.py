@@ -33,6 +33,14 @@ from storage import get_standings, init_db, ingest_event, list_event_ids
 
 DEFAULT_EVENT = "6af8de97b2fccaf0272d2840"
 
+# The regulation the tournament listing filters to by default, and the
+# regulation --regulation selects by default.
+DEFAULT_REGULATION = "M-D"
+
+# The SQLite snapshot store the multi-event selection writes to. The data/
+# directory is gitignored, so select_events creates its parent folder.
+DEFAULT_DB_PATH = "data/statikyu.db"
+
 API_ROOT = "https://play.limitlesstcg.com/api/tournaments"
 
 # The public tournament URL shape documented in README.md; import_events
@@ -158,27 +166,32 @@ def fetch_standings(event_id: str) -> list[dict[str, Any]]:
 
 
 def fetch_tournament_list(
+    regulation: str | None = None,
     limit: int | None = None,
     page: int | None = None,
 ) -> list[dict[str, Any]]:
-    """Download the VGC M-D tournament listing from GET /tournaments.
+    """Download the VGC tournament listing for one regulation.
 
-    Fetches the listing resolve_event_ids matches names against. The
-    game=VGC and format=M-D filters select the regulation's events.
-    Pagination via limit and page fetches one page per call; repeated
-    calls with successive pages import the full listing.
+    Fetches the listing select_events matches names against. The game=VGC
+    filter and the format=<regulation> filter select the regulation's
+    events; pass ``regulation`` to pick a regulation other than the M-D
+    default. Pagination via limit and page fetches one page per call;
+    repeated calls with successive pages import the full listing.
 
     Args:
+        regulation: Optional event format rules. Pass None for the M-D
+            default.
         limit: Optional page size. Pass None for the API default.
         page: Optional page number. Pass None for the API default.
 
     Returns:
-        A list of tournament dicts, each with an ``id`` and ``name`` key.
+        A list of tournament dicts, each with an ``id``, ``name``, and
+        ``format`` key.
 
     Raises:
         URLError: If the network request fails.
     """
-    query = "game=VGC&format=M-D"
+    query = f"game=VGC&format={regulation or DEFAULT_REGULATION}"
     if limit is not None:
         query += f"&limit={limit}"
     if page is not None:
@@ -325,6 +338,120 @@ def pooled_usage_from_store(
     return calculate_pooled_usage(events, top_cut)
 
 
+def select_events(
+    names: list[str] | None = None,
+    regulation: str = DEFAULT_REGULATION,
+    db_path: str | Path = DEFAULT_DB_PATH,
+    top_cut: int | None = None,
+    fetch_list: Callable[[str, int, int], list[dict[str, Any]]] = fetch_tournament_list,
+    fetch_details: Callable[[str], dict[str, Any]] = fetch_tournament_details,
+    fetch_standings: Callable[[str], list[dict[str, Any]]] = fetch_standings,
+) -> dict[str, Any]:
+    """Import the events selected by name or regulation and pool their usage.
+
+    Pages through the tournament listing until it is exhausted, keeping
+    only entries whose format matches the regulation. Pass ``names`` to
+    import only the named events, resolved to their tournament IDs within
+    the regulation's listing via resolve_event_ids; pass None to import
+    every event in that regulation. Each selected event's details and
+    standings are ingested via storage.ingest_event with the chosen
+    regulation stored as its regulation, and pooled usage is computed via
+    usage.pooled_usage_from_store. Idempotent: re-importing the same
+    selection produces the same counts.
+
+    Args:
+        names: The event names to import, in selection order. Pass None to
+            import every event in the regulation's listing.
+        regulation: The event format rules to select by (default: M-D).
+        db_path: Path to the SQLite snapshot store.
+        top_cut: Include only entries with placing 1 through top_cut in
+            every event. Pass None to include every placing.
+        fetch_list: Callable (regulation, limit, page) -> tournament
+            listing, defaults to fetch_tournament_list.
+        fetch_details: Callable (event_id) -> tournament details, defaults
+            to fetch_tournament_details.
+        fetch_standings: Callable (event_id) -> standings list, defaults
+            to fetch_standings.
+
+    Returns:
+        A dict with keys regulation (str), event_count (int),
+        eligible_entries (int), usable_sheets (int), and rows (list[dict]
+        with the same shape as calculate_usage).
+
+    Raises:
+        ValueError: If regulation is not a non-empty string without
+            whitespace, names is not a list of non-empty strings, a
+            listing entry lacks an id or name, or a requested name
+            matches no event in the regulation.
+        OSError: If the store directory cannot be created.
+        URLError: If the network request fails.
+    """
+    if not isinstance(regulation, str) or not regulation.strip() or any(
+        char.isspace() for char in regulation
+    ):
+        raise ValueError("Expected a non-empty regulation string without whitespace.")
+    if names is not None and (
+        not isinstance(names, list)
+        or any(not isinstance(name, str) or not name.strip() for name in names)
+    ):
+        raise ValueError("Expected a list of non-empty event names.")
+
+    # Page until the listing is exhausted; keep only the regulation's events.
+    regulated: list[dict[str, Any]] = []
+    page = 1
+    while True:
+        listing = fetch_list(regulation, LISTING_LIMIT, page)
+        if not isinstance(listing, list) or any(
+            not isinstance(entry, dict) for entry in listing
+        ):
+            raise ValueError("Expected a list of tournament dicts.")
+        for entry in listing:
+            # Every listing entry must be well-formed, even the ones the
+            # format filter skips below.
+            name = entry.get("name")
+            event_id = entry.get("id")
+            if not isinstance(name, str) or not isinstance(event_id, str):
+                raise ValueError("Each tournament must carry an id and a name.")
+            if entry.get("format") != regulation:
+                continue
+            regulated.append({"id": event_id, "name": name, "date": entry.get("date")})
+        if not listing:
+            break
+        page += 1
+
+    if names is not None:
+        event_ids = resolve_event_ids(regulated, names)
+    else:
+        # Import every event in the regulation's listing.
+        event_ids = [entry["id"] for entry in regulated]
+
+    Path(db_path).parent.mkdir(parents=True, exist_ok=True)
+    conn = init_db(db_path)
+    try:
+        usable_sheets = 0
+        # Sorted order keeps the import deterministic.
+        for event_id in sorted(event_ids):
+            details = fetch_details(event_id)
+            standings = fetch_standings(event_id)
+            metadata = {
+                "name": details.get("name"),
+                "date": details.get("date"),
+                "regulation": regulation,
+                "source_url": f"{TOURNAMENT_URL_ROOT}/{event_id}",
+            }
+            usable_sheets += ingest_event(conn, event_id, standings, metadata)
+        eligible, sheets, rows = pooled_usage_from_store(conn, top_cut)
+        return {
+            "regulation": regulation,
+            "event_count": len(event_ids),
+            "eligible_entries": eligible,
+            "usable_sheets": sheets,
+            "rows": rows,
+        }
+    finally:
+        conn.close()
+
+
 def write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
     """Write all ranked species to a CSV file.
 
@@ -376,11 +503,56 @@ def main():
     parser.add_argument("--top-cut", type=min_one, metavar="N", help="Use placings 1–N only")
     parser.add_argument("--limit", type=min_one, default=10, help="Terminal rows (default: 10)")
     parser.add_argument("--csv", type=Path, metavar="PATH", help="Export the full ranking to CSV")
+    parser.add_argument(
+        "--regulation",
+        metavar="FORMAT",
+        help="Pick the regulation for event selection, such as M-D (default: M-D)",
+    )
+    parser.add_argument(
+        "--events",
+        nargs="*",
+        metavar="NAME",
+        help="Select events by name, such as 'Pokestoppable #13'",
+    )
     args = parser.parse_args()
 
     # ----------------------------------------------------------- fetch data
     try:
-        if args.from_file:
+        # ------------------------------------------------- multi-event selection
+        if args.events or args.regulation:
+            regulation = args.regulation or DEFAULT_REGULATION
+            summary = select_events(
+                names=args.events or None,
+                regulation=regulation,
+                db_path=DEFAULT_DB_PATH,
+                top_cut=args.top_cut,
+            )
+            cohort = f"Top {args.top_cut}" if args.top_cut else "All standings entries"
+            # The header reflects the regulation the user asked for, not
+            # the summary's echo of it.
+            print(f"{regulation} | {cohort} | pooled usage")
+            print(
+                f"{summary['usable_sheets']} usable team sheets from "
+                f"{summary['event_count']} events, {summary['eligible_entries']} "
+                f"eligible standings entries."
+            )
+            if not summary["rows"]:
+                print("No usage to report. Try another regulation or remove the top-cut filter.")
+                return
+
+            print(f"\n{'Pokemon':24} {'Teams':>6} {'Usage':>8}")
+            for row in summary["rows"][: args.limit]:
+                print(
+                    f"{row['pokemon']:24} {row['teams_with_pokemon']:6d} "
+                    f"{row['usage_pct']:7.2f}%"
+                )
+            if args.csv:
+                # Rows are guaranteed non-empty by the early return above.
+                write_csv(args.csv, summary["rows"])
+                print(f"\nSaved {len(summary['rows'])} rows to {args.csv}")
+            return
+
+        elif args.from_file:
             label = str(args.from_file)
             with args.from_file.open(encoding="utf-8") as file:
                 standings = json.load(file)

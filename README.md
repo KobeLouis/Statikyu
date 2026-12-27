@@ -43,7 +43,7 @@ The default live event is the [Chaos League Sunday Slam #120](https://play.limit
 | `--top-cut N` | Only include entries with reported placings from 1 through N. |
 | `--limit N` | Limit terminal rows; defaults to 10. |
 | `--csv PATH` | Export all rows for the selected analysis, regardless of `--limit`, when results are available. |
-| `--regulation TOKEN` | Select a multi-event pool by regulation token, such as `M-D` (spelled `MD`, `M_D`, or `M/D` likewise). Matching reads the token in each event's name, or its date against the official schedule for names without one; the API's `format` filter is not used. When omitted, defaults to the latest regulation (official schedule first; see the Dashboard section; fallback: newest stored event, then `M-D`); the detection evidence is printed. Cannot be combined with `--event` or `--from-file`. |
+| `--regulation TOKEN` | Select a multi-event pool by regulation token, such as `M-D` (spelled `MD`, `M_D`, `M/D`, or `M D` likewise). Matching reads the token in each event's name, or its date against the official schedule for names without one; the API's `format` filter is not used. When omitted, defaults to the latest regulation (official schedule first; see the Dashboard section; fallback: newest stored event, then `M-D`); the detection evidence is printed. Cannot be combined with `--event` or `--from-file`. |
 | `--events NAME ...` | Select specific events by name within the regulation's listing. Cannot be combined with `--event` or `--from-file`. |
 
 ## Data source

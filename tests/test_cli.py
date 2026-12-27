@@ -20,7 +20,7 @@ from unittest import mock
 from urllib.error import URLError
 
 import usage
-from regulations import RegulationPeriod
+from regulations import Detection, RegulationPeriod
 from storage import DEFAULT_DB_PATH
 from usage import DEFAULT_REGULATION, select_events
 
@@ -485,11 +485,11 @@ class CliDispatchTests(unittest.TestCase):
              mock.patch.object(
                  usage,
                  "latest_regulation",
-                 return_value={
-                     "regulation": DEFAULT_REGULATION,
-                     "source": "default",
-                     "evidence": "mocked detection",
-                 },
+                 return_value=Detection(
+                     regulation=DEFAULT_REGULATION,
+                     source="default",
+                     evidence="mocked detection",
+                 ),
              ) as latest, \
              mock.patch.object(usage, "write_csv") as write, \
              mock.patch("sys.stdout", io.StringIO()) as stdout:
@@ -511,11 +511,11 @@ class CliDispatchTests(unittest.TestCase):
              mock.patch.object(
                  usage,
                  "latest_regulation",
-                 return_value={
-                     "regulation": "M-C",
-                     "source": "detection",
-                     "evidence": "2 of 3 most recent VGC events",
-                 },
+                 return_value=Detection(
+                     regulation="M-C",
+                     source="detection",
+                     evidence="2 of 3 most recent VGC events",
+                 ),
              ), \
              mock.patch("sys.stdout", io.StringIO()) as stdout:
             usage.main()

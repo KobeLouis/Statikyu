@@ -24,7 +24,6 @@ from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
-from urllib.error import URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
@@ -41,9 +40,10 @@ DETECTION_WINDOW = 10
 
 # Organizers file most recent VGC events under format=CUSTOM and set the
 # listing's format field inconsistently, so a regulation is read from the
-# event name instead: a token like M-D, M_D, M/D, or MD (case-insensitive,
-# word-bounded; GLOSSARY.md: Regulation token). The boundaries keep free
-# text like "DMV Open" or "TEAM GRAPHIC" from matching.
+# event name instead: a token like M-D, M_D, M/D, M D, or MD
+# (case-insensitive, word-bounded; GLOSSARY.md: Regulation token). The
+# boundaries keep free text like "DMV Open" or "TEAM GRAPHIC" from
+# matching.
 REGULATION_PATTERN = re.compile(r"\bM[-_/\s]?([A-Z])\b", re.IGNORECASE)
 
 # The official regulation schedule: Bulbapedia's "Regulation Sets in
@@ -68,13 +68,26 @@ class RegulationPeriod(NamedTuple):
     end: datetime
 
 
+class Detection(NamedTuple):
+    """The resolved Latest regulation a fallback source yielded
+    (GLOSSARY.md: Detection): the regulation code, which source yielded
+    it ("schedule", "detection", "stored-event", or "default"), and the
+    display evidence explaining the choice. latest_regulation returns
+    these; the CLI and the dashboard show the source and the evidence.
+    """
+
+    regulation: str
+    source: str
+    evidence: str
+
+
 def extract_regulation(name: str | None) -> str | None:
     """Extract the regulation code an event name carries, if any.
 
     Organizers set the listing's format field inconsistently — most
     recent VGC events are filed under format=CUSTOM — so the regulation
-    is read from the event name instead: a token like M-D, M_D, M/D, or
-    MD (case-insensitive, word-bounded; REGULATION_PATTERN). Returns the
+    is read from the event name instead: a token like M-D, M_D, M/D, M D,
+    or MD (case-insensitive, word-bounded; REGULATION_PATTERN). Returns the
     canonical "M-<letter>" form, or None when the name carries no
     regulation token (or is not a string).
 
@@ -364,7 +377,7 @@ def best_effort_schedule_periods(
         if not isinstance(periods, list):
             raise ValueError("Expected a list of regulation periods.")
         return periods
-    except (URLError, OSError, ValueError):
+    except (OSError, ValueError):
         return []
 
 
@@ -374,7 +387,7 @@ def latest_regulation(
     schedule: Callable[[], list[RegulationPeriod]] = fetch_regulation_periods,
     db_path: str | Path = DEFAULT_DB_PATH,
     fallback: str = DEFAULT_REGULATION,
-) -> dict[str, Any]:
+) -> Detection:
     """Resolve the regulation in effect for the most recent VGC events.
 
     The official schedule is the first source: fetch_regulation_periods
@@ -409,9 +422,10 @@ def latest_regulation(
         fallback: The regulation to return when no source yields one.
 
     Returns:
-        A dict with keys regulation (str), source ("schedule",
-        "detection", "stored-event", or "default"), and evidence (str
-        describing why this regulation was chosen, for display).
+        A Detection (GLOSSARY.md: Detection) carrying the regulation
+        (str), the source that yielded it ("schedule", "detection",
+        "stored-event", or "default"), and the evidence (str describing
+        why this regulation was chosen, for display).
     """
     # ------------------------------------------------ official schedule
     # The Bulbapedia schedule answers "what is current" authoritatively
@@ -435,14 +449,14 @@ def latest_regulation(
             start, end = period.start, period.end
             run = period.run
             run_text = f" Run {run}" if isinstance(run, int) else ""
-            return {
-                "regulation": period.regulation,
-                "source": "schedule",
-                "evidence": (
+            return Detection(
+                regulation=period.regulation,
+                source="schedule",
+                evidence=(
                     f"official schedule: {period.regulation}{run_text} "
                     f"active {start:%Y-%m-%d} to {end:%Y-%m-%d} (Bulbapedia)"
                 ),
-            }
+            )
 
     # ------------------------------------------------------- live detection
     try:
@@ -471,16 +485,16 @@ def latest_regulation(
                 newest = named[newest_index[winner]][0]
                 date = newest.get("date")
                 when = _evidence_when(date)
-                return {
-                    "regulation": winner,
-                    "source": "detection",
-                    "evidence": (
+                return Detection(
+                    regulation=winner,
+                    source="detection",
+                    evidence=(
                         f"{counts[winner]} of {len(named)} recent VGC events "
                         f"name {winner}; newest: "
                         f"{newest.get('name') or newest.get('id') or '?'}{when}"
                     ),
-                }
-    except (URLError, OSError, ValueError):
+                )
+    except (OSError, ValueError):
         # Offline or unusable listing: fall through to the store.
         pass
 
@@ -509,16 +523,16 @@ def latest_regulation(
             event = recent[0]
             date = event.get("date")
             when = _evidence_when(date)
-            return {
-                "regulation": event["regulation"],
-                "source": "stored-event",
-                "evidence": (
+            return Detection(
+                regulation=event["regulation"],
+                source="stored-event",
+                evidence=(
                     f"newest stored event {event['name'] or event['event_id']}{when}"
                 ),
-            }
+            )
 
-    return {
-        "regulation": fallback,
-        "source": "default",
-        "evidence": f"no usable listing or stored events; defaulting to {fallback}",
-    }
+    return Detection(
+        regulation=fallback,
+        source="default",
+        evidence=f"no usable listing or stored events; defaulting to {fallback}",
+    )

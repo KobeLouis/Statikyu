@@ -92,12 +92,12 @@ detection, regulations, stored_events = _load_shared_state(DEFAULT_DB_PATH)
 # --------------------------------------------------------------- filters
 st.sidebar.header("Filters")
 
-options = sorted(set(regulations) | {detection["regulation"]})
+options = sorted(set(regulations) | {detection.regulation})
 regulation = st.sidebar.selectbox(
     "Regulation",
     options,
-    index=options.index(detection["regulation"]),
-    help=f"Auto-detected latest: {detection['evidence']}",
+    index=options.index(detection.regulation),
+    help=f"Auto-detected latest: {detection.evidence}",
 )
 
 regulation_event_ids = [
@@ -137,7 +137,7 @@ st.title("Statikyu")
 st.caption(
     f"Source: published Limitless Play team sheets ({TOURNAMENT_URL_ROOT}), "
     f"pooled across {regulation} events. "
-    f"Latest regulation: {detection['regulation']} ({detection['evidence']})."
+    f"Latest regulation: {detection.regulation} ({detection.evidence})."
 )
 
 if not selected_ids:

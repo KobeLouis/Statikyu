@@ -564,8 +564,8 @@ def main():
                 # regulation): auto-detect so CLI and dashboard never
                 # disagree about which regulation is current.
                 detection = latest_regulation(fetch_recent_vgc_events)
-                regulation = detection["regulation"]
-                print(f"Latest regulation {regulation}: {detection['evidence']}.")
+                regulation = detection.regulation
+                print(f"Latest regulation {regulation}: {detection.evidence}.")
             summary = select_events(
                 names=args.events,
                 regulation=regulation,

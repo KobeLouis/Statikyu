@@ -119,7 +119,7 @@ An event's format rules; events pooled together must share one **Regulation**.
 _Avoid_: format, meta, set
 
 **Regulation token**:
-The `M-<letter>` code carried in an event name (e.g. `(M-D)`); spellings `M-D`, `M_D`, `M/D`, or `MD` (case-insensitive) all normalize to the canonical `M-<letter>` form. The unit both detection and regulation selection match on.
+The `M-<letter>` code carried in an event name (e.g. `(M-D)`); spellings `M-D`, `M_D`, `M/D`, `M D`, or `MD` (case-insensitive) all normalize to the canonical `M-<letter>` form. The unit both detection and regulation selection match on.
 _Avoid_: format tag, regulation label
 
 **Regulation schedule**:

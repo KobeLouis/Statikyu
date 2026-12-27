@@ -7,6 +7,7 @@ from urllib.error import URLError
 
 from regulations import (
     DEFAULT_REGULATION,
+    Detection,
     RegulationPeriod,
     best_effort_schedule_periods,
     extract_regulation,
@@ -23,7 +24,7 @@ from usage import select_events
 class ExtractRegulationTests(unittest.TestCase):
     """extract_regulation in regulations.py: the M-<letter> token in an event
     name, in any of the spellings organizers actually use (M-D, M_D, M/D,
-    MD, case-insensitive), normalized to the canonical M-<letter> form;
+    M D, MD, case-insensitive), normalized to the canonical M-<letter> form;
     names without a token — including lookalikes inside words — return
     None."""
 
@@ -33,6 +34,7 @@ class ExtractRegulationTests(unittest.TestCase):
             "⛩️Chadweezy95-Reg M-D $30": "M-D",
             "VGC Trainer School; champions M/D #3": "M-D",
             "Battle Road M_D Cup": "M-D",
+            "Sunday M D Series": "M-D",
             "MD Spain Open": "M-D",
             "reg m-d weekly": "M-D",
             "Palafin Pals Jet Punch Series Reg M-B #5": "M-B",
@@ -259,28 +261,30 @@ class LatestRegulationTests(unittest.TestCase):
 
     def _detect(self, listing):
         """Run latest_regulation against a fake listing, on the test store."""
-        return latest_regulation(
+        result = latest_regulation(
             lambda limit: listing,
             conn=self.conn,
             schedule=self.fetchers.periods,
         )
+        self.assertIsInstance(result, Detection)
+        return result
 
     def test_detects_the_majority_regulation(self):
         # The fixture listing holds three M-D events and one M-C event.
         result = self._detect(self.tournaments)
-        self.assertEqual(result["regulation"], "M-D")
-        self.assertEqual(result["source"], "detection")
-        self.assertIn("3 of 4", result["evidence"])
+        self.assertEqual(result.regulation, "M-D")
+        self.assertEqual(result.source, "detection")
+        self.assertIn("3 of 4", result.evidence)
         # The evidence names the newest M-D event so the UI can show it.
-        self.assertIn("Chaos League Sunday Slam #121", result["evidence"])
-        self.assertIn("2026-12-13", result["evidence"])
+        self.assertIn("Chaos League Sunday Slam #121", result.evidence)
+        self.assertIn("2026-12-13", result.evidence)
 
     def test_small_window_uses_every_event(self):
         # Fewer events than the window: all of them count, nothing is
         # padded or skipped (the Q13 rule).
         result = self._detect(self.tournaments[:2])
-        self.assertEqual(result["regulation"], "M-D")
-        self.assertIn("2 of 2", result["evidence"])
+        self.assertEqual(result.regulation, "M-D")
+        self.assertIn("2 of 2", result.evidence)
 
     def test_tie_breaks_toward_the_newer_event(self):
         # The format field is irrelevant: the names carry the tokens.
@@ -289,12 +293,12 @@ class LatestRegulationTests(unittest.TestCase):
             {"id": "b", "format": "CUSTOM", "name": "Newer Tour (M-B)", "date": "2026-12-01T00:00:00.000Z"},
         ]
         result = self._detect(listing)
-        self.assertEqual(result["regulation"], "M-B")
+        self.assertEqual(result.regulation, "M-B")
 
     def test_single_event_wins_uncontested(self):
         result = self._detect([self.tournaments[3]])  # the fixture's M-C event
-        self.assertEqual(result["regulation"], "M-C")
-        self.assertIn("1 of 1", result["evidence"])
+        self.assertEqual(result.regulation, "M-C")
+        self.assertIn("1 of 1", result.evidence)
 
     def test_events_without_tokens_are_skipped(self):
         # Unnamed events neither vote nor dilute the count.
@@ -304,8 +308,8 @@ class LatestRegulationTests(unittest.TestCase):
             {"id": "c", "name": "Weekly Practice", "date": "2026-12-18T00:00:00.000Z"},
         ]
         result = self._detect(listing)
-        self.assertEqual(result["regulation"], "M-D")
-        self.assertIn("1 of 1", result["evidence"])
+        self.assertEqual(result.regulation, "M-D")
+        self.assertIn("1 of 1", result.evidence)
 
     def test_name_token_beats_the_format_field(self):
         # Real-world case: "Alpensee Tour (Reg M-D) #88" is filed under
@@ -316,8 +320,8 @@ class LatestRegulationTests(unittest.TestCase):
             {"id": "b", "format": "M-C", "name": "Torneo - Juntada fin de año", "date": "2026-12-20T00:00:00.000Z"},
         ]
         result = self._detect(listing)
-        self.assertEqual(result["regulation"], "M-D")
-        self.assertIn("1 of 1", result["evidence"])
+        self.assertEqual(result.regulation, "M-D")
+        self.assertIn("1 of 1", result.evidence)
 
     def test_empty_listing_falls_back_to_the_newest_stored_event(self):
         select_events(
@@ -329,10 +333,10 @@ class LatestRegulationTests(unittest.TestCase):
             standings_fetcher=self.fetchers.standings,
         )
         result = self._detect([])
-        self.assertEqual(result["regulation"], "M-D")
-        self.assertEqual(result["source"], "stored-event")
+        self.assertEqual(result.regulation, "M-D")
+        self.assertEqual(result.source, "stored-event")
         # The newest stored M-D event is Chaos League Sunday Slam #121.
-        self.assertIn("Chaos League Sunday Slam #121", result["evidence"])
+        self.assertIn("Chaos League Sunday Slam #121", result.evidence)
 
     def test_stored_event_without_regulation_walks_back(self):
         # The newest stored event carries no regulation; the walk-back
@@ -350,14 +354,14 @@ class LatestRegulationTests(unittest.TestCase):
             {"name": "Older", "date": "2026-11-01T00:00:00.000Z", "regulation": "M-C"},
         )
         result = self._detect([])
-        self.assertEqual(result["regulation"], "M-C")
-        self.assertEqual(result["source"], "stored-event")
-        self.assertIn("Older", result["evidence"])
+        self.assertEqual(result.regulation, "M-C")
+        self.assertEqual(result.source, "stored-event")
+        self.assertIn("Older", result.evidence)
 
     def test_empty_store_and_empty_listing_default_to_md(self):
         result = self._detect([])
-        self.assertEqual(result["regulation"], DEFAULT_REGULATION)
-        self.assertEqual(result["source"], "default")
+        self.assertEqual(result.regulation, DEFAULT_REGULATION)
+        self.assertEqual(result.source, "default")
 
     def test_network_failure_falls_back_to_the_store(self):
         def broken(limit):
@@ -368,13 +372,13 @@ class LatestRegulationTests(unittest.TestCase):
             conn=self.conn,
             schedule=self.fetchers.periods,
         )
-        self.assertEqual(result["source"], "default")
-        self.assertEqual(result["regulation"], DEFAULT_REGULATION)
+        self.assertEqual(result.source, "default")
+        self.assertEqual(result.regulation, DEFAULT_REGULATION)
 
     def test_malformed_listings_fall_back(self):
         for bad in ("not a list", [{"id": "x"}], [{"format": 7}]):
             result = self._detect(bad)
-            self.assertEqual(result["source"], "default", msg=repr(bad))
+            self.assertEqual(result.source, "default", msg=repr(bad))
 
     def test_schedule_is_the_first_source(self):
         # The official schedule answers "what is current" without asking
@@ -398,9 +402,9 @@ class LatestRegulationTests(unittest.TestCase):
             conn=self.conn,
             schedule=lambda: periods,
         )
-        self.assertEqual(result["regulation"], "M-D")
-        self.assertEqual(result["source"], "schedule")
-        self.assertIn("Bulbapedia", result["evidence"])
+        self.assertEqual(result.regulation, "M-D")
+        self.assertEqual(result.source, "schedule")
+        self.assertIn("Bulbapedia", result.evidence)
 
     def test_unreachable_schedule_falls_back_to_detection(self):
         def broken():
@@ -411,8 +415,8 @@ class LatestRegulationTests(unittest.TestCase):
             conn=self.conn,
             schedule=broken,
         )
-        self.assertEqual(result["regulation"], "M-D")
-        self.assertEqual(result["source"], "detection")
+        self.assertEqual(result.regulation, "M-D")
+        self.assertEqual(result.source, "detection")
 
     def test_past_the_last_listed_run_falls_through_to_detection(self):
         # All the schedule's runs ended in the past: it has not caught up
@@ -430,7 +434,7 @@ class LatestRegulationTests(unittest.TestCase):
             conn=self.conn,
             schedule=lambda: periods,
         )
-        self.assertEqual(result["source"], "detection")
+        self.assertEqual(result.source, "detection")
 
     def test_instant_between_listed_runs_uses_the_gap_rule(self):
         # Now sits between M-C's end (2020) and a later listed run's end
@@ -455,8 +459,8 @@ class LatestRegulationTests(unittest.TestCase):
             conn=self.conn,
             schedule=lambda: periods,
         )
-        self.assertEqual(result["source"], "schedule")
-        self.assertEqual(result["regulation"], "M-C")
+        self.assertEqual(result.source, "schedule")
+        self.assertEqual(result.regulation, "M-C")
 
     def test_schedule_before_its_first_run_falls_through(self):
         # Now falls before the schedule's first run; no run has ended
@@ -474,7 +478,7 @@ class LatestRegulationTests(unittest.TestCase):
             conn=self.conn,
             schedule=lambda: periods,
         )
-        self.assertEqual(result["source"], "detection")
+        self.assertEqual(result.source, "detection")
 
 
 class BestEffortSchedulePeriodsTests(unittest.TestCase):

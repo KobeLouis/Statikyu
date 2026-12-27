@@ -63,6 +63,7 @@ sample_standings.json     # Small offline fixture
 Dockerfile                # Minimal container build
 docker-compose.yml        # Local service orchestration
 pyproject.toml            # Project metadata and configuration
+scripts/git-hooks/        # Tracked pre-commit hook (runs the test suite)
 data/                     # Generated local snapshots (gitignored)
 tests/
     __init__.py
@@ -76,6 +77,6 @@ tests/
 ROADMAP.md                # Milestones and planned architecture
 ```
 
-Run `python -m unittest -v` from the project folder. The tests use local data and don't call the live API.
+Run `python -m unittest -v` from the project folder. The tests use local data and don't call the live API. A pre-commit hook runs the suite before every commit; enable it once per clone with `git config core.hooksPath scripts/git-hooks`.
 
 This is an unofficial fan project and is not affiliated with Nintendo, The Pokémon Company, or Limitless.

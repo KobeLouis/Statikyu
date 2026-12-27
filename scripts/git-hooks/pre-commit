@@ -1,0 +1,4 @@
+#!/bin/sh
+# Statikyu pre-commit hook — runs the offline test suite (~1.5s).
+# Enable once per clone: git config core.hooksPath scripts/git-hooks
+exec python -m unittest discover -s tests

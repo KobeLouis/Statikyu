@@ -21,4 +21,5 @@ Tests are stdlib-only and offline: `python -m unittest discover -s tests`. See R
 ### Workspace hygiene
 
 - Never commit untracked files you did not create in the current session without asking first.
+- Put scratch and temp files in `.scratch/` (gitignored) instead of `/tmp`, which may not exist or be writable.
 - Keep `editor` `new_text` under ~5,000 characters; create large files in parts and read a file before editing it.

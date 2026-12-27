@@ -10,7 +10,7 @@ The goal is to turn tournament team sheets into a tool for scouting the competit
 - [x] Include an offline example and tests for usage, teammate denominators, and CSV output.
 - [x] SQLite storage layer (`storage.py` + `schema.sql`): idempotent event ingest, standings reconstruction, and pooled stats.
 - [x] Multi-event selection: `--regulation` and `--events` import completed Limitless events into the store (`select_events`), and pooled usage is computed from sheets, not an average of event percentages.
-- [x] Streamlit dashboard (`app.py`): usage chart, sortable table, teammate panel, regulation/event/top-cut filters, and source, event-count, and usable-sheet display. The regulation defaults to the latest one detected from recent VGC events. Parity with the CLI is asserted by offline tests.
+- [x] Streamlit dashboard (`app.py`): usage chart, sortable table, teammate panel, regulation/event/top-cut filters, and source, event-count, and usable-sheet display. The regulation defaults to the run in effect on the official Bulbapedia schedule, falling back to detection over recent VGC events, then the newest stored event, then M-D. Parity with the CLI is asserted by offline tests.
 
 ## Next: Detail views and team building
 

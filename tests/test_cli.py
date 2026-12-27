@@ -20,6 +20,7 @@ from unittest import mock
 from urllib.error import URLError
 
 import usage
+from regulations import RegulationPeriod
 from storage import DEFAULT_DB_PATH
 from usage import DEFAULT_REGULATION, select_events
 
@@ -346,18 +347,18 @@ class SelectEventsScheduleTests(unittest.TestCase):
     token-less events."""
 
     SCHEDULE_PERIODS = [
-        {
-            "regulation": "M-C",
-            "run": 1,
-            "start": datetime(2026, 9, 9, 1, 59, tzinfo=timezone.utc),
-            "end": datetime(2026, 12, 2, 1, 59, tzinfo=timezone.utc),
-        },
-        {
-            "regulation": "M-D",
-            "run": 1,
-            "start": datetime(2026, 12, 2, 1, 59, tzinfo=timezone.utc),
-            "end": datetime(2027, 3, 3, 1, 59, tzinfo=timezone.utc),
-        },
+        RegulationPeriod(
+            regulation="M-C",
+            run=1,
+            start=datetime(2026, 9, 9, 1, 59, tzinfo=timezone.utc),
+            end=datetime(2026, 12, 2, 1, 59, tzinfo=timezone.utc),
+        ),
+        RegulationPeriod(
+            regulation="M-D",
+            run=1,
+            start=datetime(2026, 12, 2, 1, 59, tzinfo=timezone.utc),
+            end=datetime(2027, 3, 3, 1, 59, tzinfo=timezone.utc),
+        ),
     ]
 
     def setUp(self):
@@ -422,18 +423,18 @@ class SelectEventsScheduleTests(unittest.TestCase):
         # M-C ends Dec 2, M-D starts Dec 5: a token-less event on Dec 3
         # counts as M-C, the regulation that most recently ended.
         periods = [
-            {
-                "regulation": "M-C",
-                "run": 1,
-                "start": datetime(2026, 9, 9, 1, 59, tzinfo=timezone.utc),
-                "end": datetime(2026, 12, 2, 1, 59, tzinfo=timezone.utc),
-            },
-            {
-                "regulation": "M-D",
-                "run": 1,
-                "start": datetime(2026, 12, 5, 1, 59, tzinfo=timezone.utc),
-                "end": datetime(2027, 3, 3, 1, 59, tzinfo=timezone.utc),
-            },
+            RegulationPeriod(
+                regulation="M-C",
+                run=1,
+                start=datetime(2026, 9, 9, 1, 59, tzinfo=timezone.utc),
+                end=datetime(2026, 12, 2, 1, 59, tzinfo=timezone.utc),
+            ),
+            RegulationPeriod(
+                regulation="M-D",
+                run=1,
+                start=datetime(2026, 12, 5, 1, 59, tzinfo=timezone.utc),
+                end=datetime(2027, 3, 3, 1, 59, tzinfo=timezone.utc),
+            ),
         ]
         self.tournaments = [
             {"id": "gap-event", "name": "Champions Collective #23", "date": "2026-12-03T17:00:00.000Z"},

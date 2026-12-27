@@ -7,6 +7,7 @@ from urllib.error import URLError
 
 from regulations import (
     DEFAULT_REGULATION,
+    RegulationPeriod,
     best_effort_schedule_periods,
     extract_regulation,
     fetch_regulation_periods,
@@ -77,14 +78,14 @@ class RegulationScheduleTests(unittest.TestCase):
     def test_parses_every_run_of_the_recorded_page(self):
         periods = parse_regulation_periods(self.wikitext)
         self.assertEqual(
-            [period["regulation"] for period in periods], ["M-A", "M-B", "M-C", "M-D"]
+            [period.regulation for period in periods], ["M-A", "M-B", "M-C", "M-D"]
         )
         ma, md = periods[0], periods[-1]
-        self.assertEqual(ma["run"], 1)
-        self.assertEqual(ma["start"], datetime(2026, 4, 8, 2, 0, tzinfo=timezone.utc))
-        self.assertEqual(ma["end"], datetime(2026, 6, 17, 1, 59, tzinfo=timezone.utc))
-        self.assertEqual(md["start"], datetime(2026, 12, 2, 1, 59, tzinfo=timezone.utc))
-        self.assertEqual(md["end"], datetime(2027, 3, 3, 1, 59, tzinfo=timezone.utc))
+        self.assertEqual(ma.run, 1)
+        self.assertEqual(ma.start, datetime(2026, 4, 8, 2, 0, tzinfo=timezone.utc))
+        self.assertEqual(ma.end, datetime(2026, 6, 17, 1, 59, tzinfo=timezone.utc))
+        self.assertEqual(md.start, datetime(2026, 12, 2, 1, 59, tzinfo=timezone.utc))
+        self.assertEqual(md.end, datetime(2027, 3, 3, 1, 59, tzinfo=timezone.utc))
 
     def test_prose_mentions_yield_no_phantom_periods(self):
         # The page's intro names Regulation Set M-A in prose; only table
@@ -102,8 +103,8 @@ class RegulationScheduleTests(unittest.TestCase):
             "May 1, 2027<br>01:59 UTC\n"
         )
         periods = parse_regulation_periods(wikitext)
-        self.assertEqual([period["run"] for period in periods], [1, 2])
-        self.assertTrue(all(period["regulation"] == "M-E" for period in periods))
+        self.assertEqual([period.run for period in periods], [1, 2])
+        self.assertTrue(all(period.regulation == "M-E" for period in periods))
 
     def test_unparsable_dates_yield_no_periods(self):
         wikitext = (
@@ -148,18 +149,18 @@ class RegulationForDateTests(unittest.TestCase):
 
     def setUp(self):
         self.periods = [
-            {
-                "regulation": "M-C",
-                "run": 1,
-                "start": datetime(2026, 9, 9, 1, 59, tzinfo=timezone.utc),
-                "end": datetime(2026, 12, 2, 1, 59, tzinfo=timezone.utc),
-            },
-            {
-                "regulation": "M-D",
-                "run": 1,
-                "start": datetime(2026, 12, 2, 1, 59, tzinfo=timezone.utc),
-                "end": datetime(2027, 3, 3, 1, 59, tzinfo=timezone.utc),
-            },
+            RegulationPeriod(
+                regulation="M-C",
+                run=1,
+                start=datetime(2026, 9, 9, 1, 59, tzinfo=timezone.utc),
+                end=datetime(2026, 12, 2, 1, 59, tzinfo=timezone.utc),
+            ),
+            RegulationPeriod(
+                regulation="M-D",
+                run=1,
+                start=datetime(2026, 12, 2, 1, 59, tzinfo=timezone.utc),
+                end=datetime(2027, 3, 3, 1, 59, tzinfo=timezone.utc),
+            ),
         ]
 
     def test_mid_period_resolves(self):
@@ -191,18 +192,18 @@ class RegulationForDateTests(unittest.TestCase):
         # M-C ends Dec 2 and M-D starts Dec 5: an instant in between
         # counts as M-C, the regulation that most recently ended.
         periods = [
-            {
-                "regulation": "M-C",
-                "run": 1,
-                "start": datetime(2026, 9, 9, 1, 59, tzinfo=timezone.utc),
-                "end": datetime(2026, 12, 2, 1, 59, tzinfo=timezone.utc),
-            },
-            {
-                "regulation": "M-D",
-                "run": 1,
-                "start": datetime(2026, 12, 5, 1, 59, tzinfo=timezone.utc),
-                "end": datetime(2027, 3, 3, 1, 59, tzinfo=timezone.utc),
-            },
+            RegulationPeriod(
+                regulation="M-C",
+                run=1,
+                start=datetime(2026, 9, 9, 1, 59, tzinfo=timezone.utc),
+                end=datetime(2026, 12, 2, 1, 59, tzinfo=timezone.utc),
+            ),
+            RegulationPeriod(
+                regulation="M-D",
+                run=1,
+                start=datetime(2026, 12, 5, 1, 59, tzinfo=timezone.utc),
+                end=datetime(2027, 3, 3, 1, 59, tzinfo=timezone.utc),
+            ),
         ]
         self.assertEqual(
             regulation_for_date(periods, "2026-12-03T12:00:00Z"), "M-C"
@@ -226,6 +227,8 @@ class RegulationForDateTests(unittest.TestCase):
         )
 
     def test_malformed_periods_are_skipped(self):
+        # Raw dicts are not RegulationPeriods, malformed ones included;
+        # only well-formed periods resolve.
         periods = [
             {"regulation": "M-X"},
             {"regulation": "M-Y", "start": "not a datetime", "end": 3},
@@ -377,12 +380,12 @@ class LatestRegulationTests(unittest.TestCase):
         # The official schedule answers "what is current" without asking
         # the listing at all.
         periods = [
-            {
-                "regulation": "M-D",
-                "run": 1,
-                "start": datetime(2000, 1, 1, tzinfo=timezone.utc),
-                "end": datetime(2099, 12, 31, tzinfo=timezone.utc),
-            },
+            RegulationPeriod(
+                regulation="M-D",
+                run=1,
+                start=datetime(2000, 1, 1, tzinfo=timezone.utc),
+                end=datetime(2099, 12, 31, tzinfo=timezone.utc),
+            ),
         ]
 
         def exploding(limit):
@@ -415,12 +418,12 @@ class LatestRegulationTests(unittest.TestCase):
         # All the schedule's runs ended in the past: it has not caught up
         # with the newest regulation, so detection decides.
         periods = [
-            {
-                "regulation": "M-C",
-                "run": 1,
-                "start": datetime(2020, 1, 1, tzinfo=timezone.utc),
-                "end": datetime(2020, 6, 1, tzinfo=timezone.utc),
-            },
+            RegulationPeriod(
+                regulation="M-C",
+                run=1,
+                start=datetime(2020, 1, 1, tzinfo=timezone.utc),
+                end=datetime(2020, 6, 1, tzinfo=timezone.utc),
+            ),
         ]
         result = latest_regulation(
             lambda limit: self.tournaments,
@@ -434,18 +437,18 @@ class LatestRegulationTests(unittest.TestCase):
         # (2099): the schedule is complete there, so the gap rule decides
         # — the run that most recently ended.
         periods = [
-            {
-                "regulation": "M-C",
-                "run": 1,
-                "start": datetime(2020, 1, 1, tzinfo=timezone.utc),
-                "end": datetime(2020, 6, 1, tzinfo=timezone.utc),
-            },
-            {
-                "regulation": "M-E",
-                "run": 1,
-                "start": datetime(2090, 1, 1, tzinfo=timezone.utc),
-                "end": datetime(2099, 1, 1, tzinfo=timezone.utc),
-            },
+            RegulationPeriod(
+                regulation="M-C",
+                run=1,
+                start=datetime(2020, 1, 1, tzinfo=timezone.utc),
+                end=datetime(2020, 6, 1, tzinfo=timezone.utc),
+            ),
+            RegulationPeriod(
+                regulation="M-E",
+                run=1,
+                start=datetime(2090, 1, 1, tzinfo=timezone.utc),
+                end=datetime(2099, 1, 1, tzinfo=timezone.utc),
+            ),
         ]
         result = latest_regulation(
             lambda limit: self.tournaments,
@@ -459,12 +462,12 @@ class LatestRegulationTests(unittest.TestCase):
         # Now falls before the schedule's first run; no run has ended
         # yet, so detection decides.
         periods = [
-            {
-                "regulation": "M-C",
-                "run": 1,
-                "start": datetime(2099, 1, 1, tzinfo=timezone.utc),
-                "end": datetime(2099, 6, 1, tzinfo=timezone.utc),
-            },
+            RegulationPeriod(
+                regulation="M-C",
+                run=1,
+                start=datetime(2099, 1, 1, tzinfo=timezone.utc),
+                end=datetime(2099, 6, 1, tzinfo=timezone.utc),
+            ),
         ]
         result = latest_regulation(
             lambda limit: self.tournaments,

@@ -34,6 +34,7 @@ from analytics import (
 from regulations import (
     DEFAULT_REGULATION,
     DETECTION_WINDOW,
+    RegulationPeriod,
     best_effort_schedule_periods,
     extract_regulation,
     fetch_regulation_periods,
@@ -311,7 +312,7 @@ def select_events(
     db_path: str | Path = DEFAULT_DB_PATH,
     top_cut: int | None = None,
     listing_fetcher: Callable[[int, int], list[dict[str, Any]]] = fetch_tournament_list,
-    periods_fetcher: Callable[[], list[dict[str, Any]]] = fetch_regulation_periods,
+    periods_fetcher: Callable[[], list[RegulationPeriod]] = fetch_regulation_periods,
     details_fetcher: Callable[[str], dict[str, Any]] = fetch_tournament_details,
     standings_fetcher: Callable[[str], list[dict[str, Any]]] = fetch_standings,
 ) -> dict[str, Any]:

@@ -11,9 +11,10 @@ This module owns the regulation domain itself and the resolution
 orchestration on top of it: latest_regulation walks the settled
 fallback chain (official schedule → name-token detection → newest
 stored event → default), and best_effort_schedule_periods serves both
-that chain and usage.py's select_events. usage.py keeps the network
+that chain and usage.py's select_events. usage.py keeps the Limitless
 fetchers (fetch_recent_vgc_events, fetch_tournament_list, ...) and
-select_events itself.
+select_events itself; the schedule fetcher (fetch_regulation_periods)
+lives here.
 """
 
 import json
@@ -22,7 +23,7 @@ import sqlite3
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, NamedTuple
 from urllib.error import URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
@@ -52,6 +53,19 @@ REGULATION_PATTERN = re.compile(r"\bM[-_/\s]?([A-Z])\b", re.IGNORECASE)
 # can be classified by their date (GLOSSARY.md: Regulation schedule).
 BULBAPEDIA_API = "https://bulbapedia.bulbagarden.net/w/api.php"
 REGULATIONS_PAGE = "Regulation Sets in Pokémon Champions"
+
+
+class RegulationPeriod(NamedTuple):
+    """One active period of one run of a regulation set (GLOSSARY.md:
+    Regulation schedule): the run's regulation code and run number, and
+    the run's start and end instants in UTC. parse_regulation_periods
+    yields these; period_for_date resolves a moment against them.
+    """
+
+    regulation: str
+    run: int
+    start: datetime
+    end: datetime
 
 
 def extract_regulation(name: str | None) -> str | None:
@@ -110,7 +124,7 @@ def _parse_bulba_datetime(date_text: str, time_text: str) -> datetime | None:
     return moment.replace(tzinfo=timezone.utc)
 
 
-def parse_regulation_periods(wikitext: str) -> list[dict[str, Any]]:
+def parse_regulation_periods(wikitext: str) -> list[RegulationPeriod]:
     """Parse Bulbapedia's regulation-set table wikitext into active periods.
 
     Each table row names one regulation set (e.g. M-D) and carries its
@@ -124,16 +138,15 @@ def parse_regulation_periods(wikitext: str) -> list[dict[str, Any]]:
             action=parse&prop=wikitext.
 
     Returns:
-        A list of period dicts sorted by start, each with regulation
-        (str), run (int), start (aware UTC datetime), and end (aware UTC
-        datetime). Empty when the table yields no parsable periods.
+        A list of RegulationPeriod sorted by start. Empty when the
+        table yields no parsable periods.
 
     Raises:
         ValueError: If wikitext is not a string.
     """
     if not isinstance(wikitext, str):
         raise ValueError("Expected the page's wikitext as a string.")
-    periods: list[dict[str, Any]] = []
+    periods: list[RegulationPeriod] = []
     for row in re.split(r"(?m)^\|-", wikitext):
         name_match = _REGULATION_ROW_PATTERN.search(row)
         if name_match is None:
@@ -145,20 +158,20 @@ def parse_regulation_periods(wikitext: str) -> list[dict[str, Any]]:
             if start is None or end is None:
                 continue
             periods.append(
-                {
-                    "regulation": regulation,
-                    "run": int(run_match.group(1)),
-                    "start": start,
-                    "end": end,
-                }
+                RegulationPeriod(
+                    regulation=regulation,
+                    run=int(run_match.group(1)),
+                    start=start,
+                    end=end,
+                )
             )
     periods.sort(
-        key=lambda period: (period["start"], period["regulation"], period["run"])
+        key=lambda period: (period.start, period.regulation, period.run)
     )
     return periods
 
 
-def fetch_regulation_periods() -> list[dict[str, Any]]:
+def fetch_regulation_periods() -> list[RegulationPeriod]:
     """Download the official regulation schedule from Bulbapedia.
 
     Reads the "Regulation Sets in Pokémon Champions" page through
@@ -171,7 +184,7 @@ def fetch_regulation_periods() -> list[dict[str, Any]]:
     classified by their date (GLOSSARY.md: Regulation schedule).
 
     Returns:
-        A non-empty list of period dicts (regulation, run, start, end).
+        A non-empty list of RegulationPeriod.
 
     Raises:
         URLError: If the network request fails.
@@ -230,8 +243,8 @@ def _utc_datetime(value: Any) -> datetime | None:
 
 
 def period_for_date(
-    periods: list[dict[str, Any]], when: Any
-) -> dict[str, Any] | None:
+    periods: list[RegulationPeriod], when: str | datetime
+) -> RegulationPeriod | None:
     """Return the regulation period governing ``when``, or None.
 
     Periods are inclusive of both ends. Where two periods meet at the
@@ -240,54 +253,58 @@ def period_for_date(
     two runs — after one run's end and before the next run's start —
     counts as the run that most recently ended (an event between M-C's
     end and M-D's start counts as M-C), and so does an instant after
-    the last run. Malformed period entries (missing or non-datetime
-    bounds, no regulation code) are skipped.
+    the last run. Entries that are not well-formed RegulationPeriods
+    (not one, no regulation code, non-datetime bounds) are skipped.
 
     Args:
-        periods: Period dicts from parse_regulation_periods or
+        periods: RegulationPeriods from parse_regulation_periods or
             fetch_regulation_periods.
         when: The moment to locate: an ISO-8601 string (the Limitless
-            API's event dates) or a datetime.
+            API's event dates) or a datetime. Anything else resolves
+            to None.
 
     Returns:
-        The governing period dict, or None when the moment falls before
-        every period or cannot be parsed.
+        The governing RegulationPeriod, or None when the moment falls
+        before every period or cannot be parsed.
     """
     moment = _utc_datetime(when)
     if moment is None:
         return None
-    valid: list[tuple[dict[str, Any], datetime, datetime]] = []
+    valid: list[RegulationPeriod] = []
     for period in periods:
-        if not isinstance(period, dict):
+        if not isinstance(period, RegulationPeriod):
             continue
-        regulation = period.get("regulation")
-        start, end = period.get("start"), period.get("end")
-        if not isinstance(regulation, str) or not regulation:
+        if not period.regulation or not isinstance(period.start, datetime):
             continue
-        if not isinstance(start, datetime) or not isinstance(end, datetime):
+        if not isinstance(period.end, datetime):
             continue
-        valid.append((period, start, end))
-    best: tuple[dict[str, Any], datetime, datetime] | None = None
-    for period, start, end in valid:
+        valid.append(period)
+    best: RegulationPeriod | None = None
+    for period in valid:
         # A containing period wins; where two periods meet at the same
         # instant, the later run wins.
-        if start <= moment <= end and (best is None or start > best[1]):
-            best = (period, start, end)
+        if period.start <= moment <= period.end and (
+            best is None or period.start > best.start
+        ):
+            best = period
     if best is not None:
-        return best[0]
+        return best
     # Gap rule: an instant between two runs counts as the run that most
     # recently ended, so does an instant after the last run; only an
     # instant before every run resolves to None.
-    ended: tuple[dict[str, Any], datetime, datetime] | None = None
-    for period, start, end in valid:
-        if end <= moment and (
-            ended is None or (end, start) > (ended[1], ended[2])
+    ended: RegulationPeriod | None = None
+    for period in valid:
+        if period.end <= moment and (
+            ended is None
+            or (period.end, period.start) > (ended.end, ended.start)
         ):
-            ended = (period, end, start)
-    return ended[0] if ended is not None else None
+            ended = period
+    return ended
 
 
-def regulation_for_date(periods: list[dict[str, Any]], when: Any) -> str | None:
+def regulation_for_date(
+    periods: list[RegulationPeriod], when: str | datetime
+) -> str | None:
     """Return the regulation code active on ``when``, or None.
 
     Convenience wrapper over period_for_date: the regulation governing
@@ -295,7 +312,7 @@ def regulation_for_date(periods: list[dict[str, Any]], when: Any) -> str | None:
     one that most recently ended.
 
     Args:
-        periods: Period dicts from parse_regulation_periods or
+        periods: RegulationPeriods from parse_regulation_periods or
             fetch_regulation_periods.
         when: The moment to locate: an ISO-8601 string or a datetime.
 
@@ -304,7 +321,7 @@ def regulation_for_date(periods: list[dict[str, Any]], when: Any) -> str | None:
         contains ``when``.
     """
     period = period_for_date(periods, when)
-    return period["regulation"] if period is not None else None
+    return period.regulation if period is not None else None
 
 
 def _evidence_when(date: Any) -> str:
@@ -323,8 +340,8 @@ def _evidence_when(date: Any) -> str:
 
 
 def best_effort_schedule_periods(
-    periods_fetcher: Callable[[], list[dict[str, Any]]],
-) -> list[dict[str, Any]]:
+    periods_fetcher: Callable[[], list[RegulationPeriod]],
+) -> list[RegulationPeriod]:
     """Fetch the official regulation schedule, best effort.
 
     Both the latest-regulation chain and pool selection treat the
@@ -340,7 +357,7 @@ def best_effort_schedule_periods(
             fetch_regulation_periods.
 
     Returns:
-        A list of period dicts, possibly empty.
+        A list of RegulationPeriods, possibly empty.
     """
     try:
         periods = periods_fetcher()
@@ -354,7 +371,7 @@ def best_effort_schedule_periods(
 def latest_regulation(
     recent_events: Callable[[int], list[dict[str, Any]]],
     conn: sqlite3.Connection | None = None,
-    schedule: Callable[[], list[dict[str, Any]]] = fetch_regulation_periods,
+    schedule: Callable[[], list[RegulationPeriod]] = fetch_regulation_periods,
     db_path: str | Path = DEFAULT_DB_PATH,
     fallback: str = DEFAULT_REGULATION,
 ) -> dict[str, Any]:
@@ -410,19 +427,19 @@ def latest_regulation(
         now = datetime.now(timezone.utc)
         period = period_for_date(periods, now)
         ends = [
-            p["end"]
+            p.end
             for p in periods
-            if isinstance(p, dict) and isinstance(p.get("end"), datetime)
+            if isinstance(p, RegulationPeriod) and isinstance(p.end, datetime)
         ]
         if period is not None and now <= max(ends):
-            start, end = period["start"], period["end"]
-            run = period.get("run")
+            start, end = period.start, period.end
+            run = period.run
             run_text = f" Run {run}" if isinstance(run, int) else ""
             return {
-                "regulation": period["regulation"],
+                "regulation": period.regulation,
                 "source": "schedule",
                 "evidence": (
-                    f"official schedule: {period['regulation']}{run_text} "
+                    f"official schedule: {period.regulation}{run_text} "
                     f"active {start:%Y-%m-%d} to {end:%Y-%m-%d} (Bulbapedia)"
                 ),
             }

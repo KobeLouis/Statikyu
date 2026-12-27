@@ -20,7 +20,8 @@ from unittest import mock
 from urllib.error import URLError
 
 import usage
-from usage import DEFAULT_DB_PATH, DEFAULT_REGULATION, select_events
+from storage import DEFAULT_DB_PATH
+from usage import DEFAULT_REGULATION, select_events
 
 # Inline tournament entries: two M-D events plus one M-C event, mirroring
 # the fixture shape but keyed to the IDs the selection tests need. The

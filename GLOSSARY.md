@@ -127,8 +127,12 @@ The official timetable of every **Regulation** run — each run's active period,
 _Avoid_: rules table, regulation list
 
 **Latest regulation**:
-The **Regulation** in effect for the most recent completed VGC events — the shared default both the CLI and the dashboard select, so they never disagree. Always manually overridable: a manually chosen **Regulation** always wins. See `docs/adr/0002` for how it is resolved.
+The **Regulation** in effect for the most recent completed VGC events — the shared default both the CLI and the dashboard select, so they never disagree. Always manually overridable: a manually chosen **Regulation** always wins. See `docs/adr/0003` for how it is resolved.
 _Avoid_: current regulation (reserved for a user's own selection; this term names the auto-resolved default)
+
+**Detection**:
+The resolved **Latest regulation** a fallback source yielded, together with which source yielded it and the display evidence explaining the choice. The name-token vote is itself one source, also called detection.
+_Avoid_: guess, auto-detect
 
 **Event resolution**:
 An event name mapped to its tournament ID within the selected **Regulation**'s events; resolves an `--events` selection for multi-event import.

@@ -16,6 +16,10 @@ import json
 from pathlib import Path
 from datetime import datetime, timezone
 
+# The SQLite snapshot store the multi-event selection writes to. The data/
+# directory is gitignored, so select_events creates its parent folder.
+DEFAULT_DB_PATH = "data/statikyu.db"
+
 
 def _schema_path() -> Path:
     """Return the path to schema.sql relative to this module."""

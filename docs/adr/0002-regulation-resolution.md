@@ -17,7 +17,7 @@ The same schedule classifies token-less events by date during pool selection; wh
 
 ## Status
 
-Accepted — December 2026. The rules were already implemented in `usage.py` (`latest_regulation`, `period_for_date`) and documented in GLOSSARY.md and the README; this ADR records *why* and keeps GLOSSARY.md to definitions only.
+Superseded by [0003 — Bulbapedia regulation schedule as the current-regulation source](0003-bulbapedia-regulation-schedule.md). Accepted — December 2026. The rules were already implemented in `usage.py` (`latest_regulation`, `period_for_date`) and documented in GLOSSARY.md and the README; this ADR records *why* and keeps GLOSSARY.md to definitions only.
 
 ## Consequences
 

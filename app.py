@@ -2,7 +2,7 @@
 
 Presentation only. Every number shown here comes from the same shared
 functions the CLI uses (usage.pooled_usage_for_events,
-usage.teammates_from_store, usage.latest_regulation, analytics,
+usage.teammates_from_store, regulations.latest_regulation, analytics,
 storage), so the dashboard matches the CLI for the same selection.
 SQLite stays the single source of truth: the sidebar's import button
 runs usage.select_events (network fetch, idempotent ingest), and every
@@ -17,11 +17,17 @@ from urllib.error import URLError
 
 import streamlit as st
 
-from storage import get_event_info, init_db, list_event_ids, list_regulations
-from usage import (
+from regulations import latest_regulation
+from storage import (
     DEFAULT_DB_PATH,
+    get_event_info,
+    init_db,
+    list_event_ids,
+    list_regulations,
+)
+from usage import (
     TOURNAMENT_URL_ROOT,
-    latest_regulation,
+    fetch_recent_vgc_events,
     pooled_usage_for_events,
     select_events,
     teammates_from_store,
@@ -62,7 +68,7 @@ def _load_shared_state(db_path):
     """
     conn = init_db(db_path)
     try:
-        detection = latest_regulation(conn=conn)
+        detection = latest_regulation(fetch_recent_vgc_events, conn=conn)
         regulations = list_regulations(conn)
         stored_events = {
             event_id: get_event_info(conn, event_id)

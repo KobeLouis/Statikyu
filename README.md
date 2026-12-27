@@ -29,7 +29,7 @@ streamlit run app.py
 
 `streamlit run app.py` opens the dashboard over the same shared analytics the CLI uses, so the two match for the same selection. The sidebar offers a regulation filter, an event multi-select, and an All / Top 8 cut; an **Import / Refresh events** button runs the same import the CLI's `--regulation` runs: it fetches and stores **every event of the selected regulation** (idempotent), while the event multi-select filters what the views show. The main view shows a usage bar chart, a sortable table, a teammate panel, and the source, event count, and usable-sheet count.
 
-The regulation filter defaults to the **latest regulation**: Bulbapedia's official [Regulation Sets in Pokémon Champions](https://bulbapedia.bulbagarden.net/wiki/Regulation_Sets_in_Pok%C3%A9mon_Champions) schedule first, then majority vote across regulation tokens (`M-<letter>`, any spelling) in recent event names, then the newest stored event, then `M-D` — each source best effort, never erroring. `docs/adr/0002-regulation-resolution.md` records the full rules, including boundary instants and the wiki-lag case. The chosen source and detection evidence (e.g. `official schedule: M-D Run 1 active 2026-12-02 to 2027-03-03 (Bulbapedia)`) are shown under the filters. Events are stored in `data/statikyu.db` (gitignored); re-importing is idempotent.
+The regulation filter defaults to the **latest regulation**: Bulbapedia's official [Regulation Sets in Pokémon Champions](https://bulbapedia.bulbagarden.net/wiki/Regulation_Sets_in_Pok%C3%A9mon_Champions) schedule first, then majority vote across regulation tokens (`M-<letter>`, any spelling) in recent event names, then the newest stored event, then `M-D` — each source best effort, never erroring. `docs/adr/0003-bulbapedia-regulation-schedule.md` records the full rules, including boundary instants and the wiki-lag case. The chosen source and detection evidence (e.g. `official schedule: M-D Run 1 active 2026-12-02 to 2027-03-03 (Bulbapedia)`) are shown under the filters. Events are stored in `data/statikyu.db` (gitignored); re-importing is idempotent.
 
 In the offline example, Garchomp and Rillaboom each appear on **1 of 2 Sneasler teams (50%)**. The other usable sheet does not contain Sneasler, so it does not enter the teammate denominator.
 
@@ -56,6 +56,7 @@ The live source is the [Limitless Play tournament API](https://docs.limitlesstcg
 usage.py                  # CLI: fetch standings, calculate rankings, export CSV
 app.py                    # Streamlit dashboard (presentation over the shared analytics)
 analytics.py              # Usage, teammate, and pooled-usage analytics shared by CLI and dashboard
+regulations.py            # Regulation domain: tokens, official schedule, and period resolution shared by CLI and dashboard
 storage.py                # SQLite storage layer (ingest, query snapshots)
 schema.sql                # SQLite schema for events, entries, and sheets
 sample_standings.json     # Small offline fixture
@@ -71,6 +72,7 @@ tests/
     test_cli.py           # Multi-event selection flags and CLI dispatch tests
     test_import.py        # Fixture-driven selection and pooled-usage tests
     test_dashboard.py     # Latest-regulation detection and CLI/dashboard parity tests
+    test_regulations.py   # Regulation tokens, schedule parsing, and date-resolution tests
 ROADMAP.md                # Milestones and planned architecture
 ```
 

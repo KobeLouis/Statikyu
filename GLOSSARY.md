@@ -27,8 +27,14 @@ _Avoid_: sample, dataset, field
 ## Team sheets
 
 **Team sheet**:
-The published list of Pokémon a participant brought to an event; the Limitless API calls it a "decklist".
+The published list of Pokémon a participant brought to an event; the Limitless API calls it a "decklist". A user-built **Team** is its counterpart in the builder.
 _Avoid_: decklist (outside API references), lineup, roster
+
+## Team building
+
+**Team**:
+The user's own list of exactly six **Species**, with no duplicates, built in the team builder and bound to one **Regulation** at creation. The user-side counterpart of a **Team sheet**. v1 Teams carry **Species** only — no **Loadout**.
+_Avoid_: squad, roster, lineup, deck, comp
 
 **Species**:
 A Pokémon species identified by its lowercase ID string (e.g. `sneasler`) — the Limitless API's `id` field; its display name falls back to the ID when the API omits one. The unit every usage and teammate statistic counts, counted at most once per **Team sheet**. Form variants carry their own IDs (e.g. `ninetales-alola`, `arcanine-hisui`) and count as distinct **Species** from their base form.
@@ -46,9 +52,9 @@ _Avoid_: valid team
 An **Entry** inside the **Top cut** — or every **Entry** when no **Top cut** applies — counted whether or not its **Team sheet** is **Usable**. Always at least as many as **Usable sheets**.
 _Avoid_: counted entries
 
-**Published teams**:
+**Published sheets**:
 The count of **Usable sheets** in the **Cohort**.
-_Avoid_: teams, decks
+_Avoid_: teams, decks, published teams (former name)
 
 ## Slot details
 
@@ -83,7 +89,7 @@ _Avoid_: attack (the API's spelling), skill
 ## Analysis
 
 **Usage**:
-A **Species**' share of the **Cohort**: its count on **Usable sheets** divided by **Published teams**.
+A **Species**' share of the **Cohort**: its count on **Usable sheets** divided by **Published sheets**.
 _Avoid_: pick rate, meta share
 
 **Pooled usage**:

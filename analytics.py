@@ -161,8 +161,7 @@ def calculate_teammates(
         (int) is the number of usable sheets containing target_id, and
         rows (list[dict]) holds one dict per teammate species, sorted by
         co-occurrence count descending then species_id ascending, keyed
-        by pokemon_id, pokemon, teams_with_target,
-        teams_with_teammate, and teammate_pct.
+        by pokemon_id, pokemon, teams_with_teammate, and teammate_pct.
 
     Raises:
         ValueError: If standings is not a list of dicts.
@@ -193,7 +192,6 @@ def calculate_teammates(
         {
             "pokemon_id": species_id,
             "pokemon": names.get(species_id, species_id),
-            "teams_with_target": teammate_counts[species_id],
             "teams_with_teammate": teammate_counts[species_id],
             "teammate_pct": round(
                 100 * teammate_counts[species_id] / teams_with_target, 2

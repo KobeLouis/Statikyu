@@ -45,6 +45,13 @@ class TeammatesAnalyticsTests(unittest.TestCase):
         self.assertEqual(teammates["rillaboom"]["teams_with_teammate"], 1)
         self.assertEqual(teammates["rillaboom"]["teammate_pct"], 50.0)
 
+    def test_teammate_row_schema_is_pinned(self):
+        _, rows = calculate_teammates(self.STANDINGS, "sneasler")
+        self.assertEqual(
+            set(rows[0]),
+            {"pokemon_id", "pokemon", "teams_with_teammate", "teammate_pct"},
+        )
+
     def test_teammates_excludes_target_from_list(self):
         _, rows = calculate_teammates(self.STANDINGS, "sneasler")
         ids = [row["pokemon_id"] for row in rows]

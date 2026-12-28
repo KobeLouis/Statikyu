@@ -56,6 +56,22 @@ _Avoid_: counted entries
 The count of **Usable sheets** in the **Cohort**.
 _Avoid_: teams, decks, published teams (former name)
 
+**Empty slot**:
+A slot on the **Team** not yet carrying a **Species**.
+_Avoid_: open slot, free slot
+
+**Candidate**:
+A **Species** the builder considers for an **Empty slot** — any **Species** not already on the **Team**.
+_Avoid_: option, choice
+
+**Suggestion**:
+A ranked **Candidate** for an **Empty slot** — the builder's data-backed proposal to fill the slot. Carries the per-**Species** co-occurrence evidence behind its rank and states the **Cohort** it was computed from.
+_Avoid_: recommendation, pick
+
+**Co-occurrence score**:
+The ranking value a **Candidate** holds across the **Team**'s placed **Species**: how strongly the **Cohort** associates the **Candidate** with the combination already on the **Team**.
+_Avoid_: suggestion score, rank score
+
 ## Slot details
 
 **Loadout**:

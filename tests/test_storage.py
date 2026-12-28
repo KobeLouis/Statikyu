@@ -17,6 +17,7 @@ import unittest
 from pathlib import Path
 
 from storage import (
+    _LOADOUT_COLUMNS,
     get_event_info,
     get_pool_stats,
     get_standings,
@@ -528,6 +529,21 @@ class MigrationTests(unittest.TestCase):
             self.assertEqual(len(standings[0]["decklist"]), 2)
         finally:
             conn.close()
+
+    def test_loadout_columns_match_the_fresh_schema(self):
+        # _LOADOUT_COLUMNS and schema.sql spell the loadout columns in
+        # two places (CODING_STANDARDS rule 4). This pins them together:
+        # a column added to one and missed in the other fails here,
+        # instead of leaving migrated databases differing from fresh.
+        conn = init_db(":memory:")
+        try:
+            cursor = conn.cursor()
+            cursor.execute("PRAGMA table_info(sheets)")
+            fresh = {row[1] for row in cursor.fetchall()}
+        finally:
+            conn.close()
+        base = {"id", "entry_id", "pokemon_id", "pokemon_name"}
+        self.assertEqual(fresh - base, set(_LOADOUT_COLUMNS))
 
 
 class IntegrationTests(unittest.TestCase):

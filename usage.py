@@ -522,11 +522,12 @@ def select_events(
 
 
 def write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
-    """Write all ranked species to a CSV file.
+    """Write all rows of one analysis to a CSV file.
 
     Args:
         path: Where to write the CSV file.
-        rows: The full list of row dicts from calculate_usage or calculate_teammates.
+        rows: The full list of row dicts from calculate_usage,
+            calculate_teammates, or _loadout_csv_rows.
 
     Raises:
         IndexError: If rows is empty.

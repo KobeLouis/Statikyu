@@ -91,7 +91,7 @@ def _usage_rows(
 
     Returns:
         A list of row dicts keyed by pokemon_id, pokemon,
-        teams_with_pokemon, published_teams, and usage_pct.
+        teams_with_pokemon, published_sheets, and usage_pct.
     """
     ranked = sorted(counts, key=lambda species_id: (-counts[species_id], species_id))
     return [
@@ -99,7 +99,7 @@ def _usage_rows(
             "pokemon_id": species_id,
             "pokemon": names[species_id],
             "teams_with_pokemon": counts[species_id],
-            "published_teams": sheets,
+            "published_sheets": sheets,
             "usage_pct": round(100 * counts[species_id] / sheets, 2),
         }
         for species_id in ranked
@@ -126,7 +126,7 @@ def calculate_usage(
         (int) is the number of entries with a non-empty decklist, and
         rows (list[dict]) holds one dict per species, sorted by usage
         count descending then species_id ascending, keyed by
-        pokemon_id, pokemon, teams_with_pokemon, published_teams, and
+        pokemon_id, pokemon, teams_with_pokemon, published_sheets, and
         usage_pct.
 
     Raises:

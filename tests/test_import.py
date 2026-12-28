@@ -188,7 +188,7 @@ class PooledUsageFromStoreTests(unittest.TestCase):
         # first on the species_id tiebreaker.
         self.assertEqual(rows[0]["pokemon_id"], "sneasler")
         self.assertEqual(rows[0]["teams_with_pokemon"], 4)
-        self.assertEqual(rows[0]["published_teams"], 7)
+        self.assertEqual(rows[0]["published_sheets"], 7)
         self.assertEqual(rows[0]["usage_pct"], 57.14)
         self.assertEqual(rows[1]["pokemon_id"], "garchomp")
         self.assertEqual(rows[1]["teams_with_pokemon"], 3)

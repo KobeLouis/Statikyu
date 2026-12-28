@@ -61,7 +61,7 @@ A slot on the **Team** not yet carrying a **Species**.
 _Avoid_: open slot, free slot
 
 **Candidate**:
-A **Species** the builder considers for an **Empty slot** — any **Species** not already on the **Team**.
+A **Species** the builder considers for an **Empty slot**: one observed on at least one **Usable sheet** in the selected **Cohort** and not already on the **Team**.
 _Avoid_: option, choice
 
 **Suggestion**:
@@ -69,7 +69,7 @@ A ranked **Candidate** for an **Empty slot** — the builder's data-backed propo
 _Avoid_: recommendation, pick
 
 **Co-occurrence score**:
-The ranking value a **Candidate** holds across the **Team**'s placed **Species**: how strongly the **Cohort** associates the **Candidate** with the combination already on the **Team**.
+The ranking value a **Candidate** holds across the **Team**'s placed **Species**: the mean teammate percentage the **Cohort** gives the **Candidate** across those placed **Species**, averaged over the ones with support (per-species union — each placed **Species** contributes its own co-occurrence data, not the combination as a whole). v1 does not score combinations of placed **Species**; joint ranking is a later tweak.
 _Avoid_: suggestion score, rank score
 
 ## Slot details

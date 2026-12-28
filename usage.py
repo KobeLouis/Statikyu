@@ -789,6 +789,8 @@ def main():
             except (KeyError, OSError, URLError):
                 label = f"Limitless event {event_id}"
 
+        cohort = f"Top {args.top_cut}" if args.top_cut else "All standings entries"
+
         # ------------------------------------------------ loadout analysis
         if args.loadout:
             spreads = {
@@ -797,7 +799,6 @@ def main():
                 )
                 for attribute in LOADOUT_ATTRIBUTES
             }
-            cohort = f"Top {args.top_cut}" if args.top_cut else "All standings entries"
             _report_loadout_spreads(
                 spreads,
                 args.loadout,
@@ -811,7 +812,6 @@ def main():
             teams_with_target, rows = calculate_teammates(
                 standings, args.teammates, args.top_cut
             )
-            cohort = f"Top {args.top_cut}" if args.top_cut else "All standings entries"
             print(f"{label} | {cohort} | teammates of {args.teammates}")
             print(f"{teams_with_target} usable team sheets contained {args.teammates}.")
             if not rows:
@@ -831,7 +831,6 @@ def main():
         # ---------------------------------------------------------- usage analysis
         else:
             entries, sheets, rows = calculate_usage(standings, args.top_cut)
-            cohort = f"Top {args.top_cut}" if args.top_cut else "All standings entries"
             print(f"{label} | {cohort}")
             print(f"{sheets} usable team sheets from {entries} eligible standings entries.")
             if not rows:

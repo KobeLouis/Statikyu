@@ -289,7 +289,7 @@ def calculate_loadout(
     slice of the attribute. Sheets not reporting the attribute — a
     missing, blank, or non-string value — stay out of that attribute's
     denominator, so each spread states its own sample size. Reported
-    values count as-is: garbage like an empty-string item or a
+    values count as-is: garbage like a misspelled item or a
     lowercase nature becomes its own low-count slice rather than being
     filtered. The five neutral natures collapse into one "Neutral"
     statistical slice; its row additionally carries a "reported" list

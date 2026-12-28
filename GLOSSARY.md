@@ -33,7 +33,7 @@ _Avoid_: decklist (outside API references), lineup, roster
 ## Team building
 
 **Team**:
-The user's own list of exactly six **Species**, with no duplicates, built in the team builder and bound to one **Regulation** at creation. The user-side counterpart of a **Team sheet**. v1 Teams carry **Species** only — no **Loadout**.
+The user's own list of exactly six **Species**, with no duplicates, built in the team builder and bound to one **Regulation** at creation. A Team may be saved while incomplete — its file carries the placed **Species** (fewer than six) until built out. The user-side counterpart of a **Team sheet**. v1 Teams carry **Species** only — no **Loadout**.
 _Avoid_: squad, roster, lineup, deck, comp
 
 **Species**:

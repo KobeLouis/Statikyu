@@ -13,3 +13,4 @@ Flag: **off**. External pull requests are not admitted into the triage queue by 
 
 - `to-tickets`, `to-spec`, and `triage` read and write GitHub Issues via `gh`.
 - When creating issues, include a clear title, description, and any needed labels from `docs/agents/triage-labels.md`.
+- `gh issue view` rejects `--comments` combined with `--json`; for comments as JSON use `gh api repos/KobeLouis/Statikyu/issues/<n>/comments --jq ...`. `--jq` already unwraps the output — don't re-parse it with `json.loads`.

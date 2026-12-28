@@ -1,4 +1,25 @@
 #!/bin/sh
-# Statikyu pre-commit hook — runs the offline test suite (~1.5s).
+# Statikyu pre-commit hook — enforces the .editorconfig file rules
+# (final newline, no trailing whitespace) on staged files, then runs
+# the offline test suite (~1.5s).
 # Enable once per clone — see README "Project layout and tests".
+tmp=$(mktemp) || exit 1
+git diff --cached --name-only --diff-filter=ACM | while IFS= read -r f; do
+    [ -s "$f" ] || continue                    # skip empty or removed files
+    grep -Iq '' "$f" 2>/dev/null || continue   # skip binary files
+    if [ "$(tail -c 1 "$f" | wc -l)" -eq 0 ]; then
+        echo "missing final newline: $f" >>"$tmp"
+    fi
+    if grep -n '[[:space:]]$' "$f" >/dev/null 2>&1; then
+        echo "trailing whitespace:" >>"$tmp"
+        grep -n '[[:space:]]$' "$f" | head -3 >>"$tmp"
+        echo "  (in $f)" >>"$tmp"
+    fi
+done
+if [ -s "$tmp" ]; then
+    cat "$tmp" >&2
+    rm -f "$tmp"
+    exit 1
+fi
+rm -f "$tmp"
 exec python -m unittest discover -s tests

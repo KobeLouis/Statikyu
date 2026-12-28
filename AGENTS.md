@@ -23,3 +23,4 @@ Tests are stdlib-only and offline: `python -m unittest discover -s tests`. See R
 - Never commit untracked files you did not create in the current session without asking first.
 - Put scratch and temp files in `.scratch/` (gitignored) instead of `/tmp`, which may not exist or be writable. Delete them when you are done; only one agent runs at a time, so the directory is safe to clear.
 - Keep `editor` `new_text` under ~5,000 characters; create large files in parts and read a file before editing it.
+- For multi-line Python in bash, use a heredoc (`python3 - <<'EOF'`); never nest quotes inside a `python3 -c "..."` string — an unterminated quote can hang the shell for minutes.

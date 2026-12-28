@@ -1,9 +1,9 @@
 """Parity tests for the dashboard's data layer.
 
 Seams under test: the dashboard-facing functions in usage.py
-(pooled_usage_for_events, teammates_from_store) and the storage
-helpers they lean on (list_event_ids), driven by the same fixtures
-the selection tests use. The Streamlit presentation in app.py is
+(pooled_usage_for_events, teammates_from_store, loadout_from_store)
+and the storage helpers they lean on (list_event_ids), driven by the
+same fixtures the selection tests use. The Streamlit presentation in app.py is
 manual-tested; these tests assert the data the dashboard shows
 matches the CLI for the same selection, per the MVP design in issue
 #8. The fetch_* network seams stay untested offline, matching the
@@ -14,9 +14,10 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from analytics import calculate_teammates
-from storage import get_standings, init_db, list_event_ids
+from analytics import LOADOUT_ATTRIBUTES, calculate_loadout, calculate_teammates
+from storage import get_standings, init_db, ingest_event, list_event_ids
 from usage import (
+    loadout_from_store,
     pooled_usage_for_events,
     select_events,
     teammates_from_store,
@@ -118,6 +119,132 @@ class DashboardParityTests(unittest.TestCase):
     def test_empty_selection_pools_nothing(self):
         eligible, sheets, rows = pooled_usage_for_events(self.conn, [])
         self.assertEqual((eligible, sheets, rows), (0, 0, []))
+
+
+class LoadoutStoreTests(unittest.TestCase):
+    """The loadout seam for the dashboard: loadout_from_store flattens
+    the stored events and delegates to analytics.calculate_loadout, so
+    the dashboard's loadout panel matches the CLI's --loadout analysis
+    for the same sheets. The storage round trip keeps reported values
+    verbatim (garbage included) and drops unreported attributes, so
+    both sides exclude the same sheets from each denominator."""
+
+    STANDINGS = [
+        {
+            "placing": 1,
+            "decklist": [
+                {
+                    "id": "sneasler",
+                    "name": "Sneasler",
+                    "item": "Focus Sash",
+                    "ability": "Technician",
+                    "nature": "Jolly",
+                },
+                {
+                    "id": "garchomp",
+                    "name": "Garchomp",
+                    "item": "Choice Band",
+                    "ability": "Sand Veil",
+                    "nature": "Adamant",
+                },
+            ],
+        },
+        {
+            "placing": 2,
+            "decklist": [
+                {
+                    "id": "sneasler",
+                    "name": "Sneasler",
+                    "item": "Focus Sash",
+                    "ability": "Technician",
+                    "nature": "Hardy",
+                },
+            ],
+        },
+        {
+            "placing": 3,
+            "decklist": [
+                {
+                    "id": "sneasler",
+                    "name": "Sneasler",
+                    "item": "Leftovers",
+                    "nature": "Docile",
+                },
+            ],
+        },
+        {
+            "placing": 4,
+            "decklist": [
+                {
+                    "id": "sneasler",
+                    "name": "Sneasler",
+                    "item": "",
+                    "nature": "hardy",
+                },
+            ],
+        },
+    ]
+
+    def setUp(self):
+        self.conn = init_db(":memory:")
+        ingest_event(self.conn, "evt-1", self.STANDINGS, {"name": "Loadout Event"})
+
+    def tearDown(self):
+        self.conn.close()
+
+    def test_loadout_matches_calculate_loadout_for_every_attribute(self):
+        for attribute in LOADOUT_ATTRIBUTES:
+            with self.subTest(attribute=attribute):
+                expected = calculate_loadout(self.STANDINGS, "sneasler", attribute)
+                actual = loadout_from_store(self.conn, ["evt-1"], "sneasler", attribute)
+                self.assertEqual(actual, expected)
+
+    def test_denominators_exclude_missing_attributes_through_the_round_trip(self):
+        # Worked example: sneasler sits on all 4 stored sheets; item is
+        # reported on 3 (the blank item stays out of the denominator,
+        # matching analytics), ability on 2 (sheets 3 and 4 report none),
+        # and nature on all 4 (lowercase "hardy" counts as its own slice,
+        # not as neutral).
+        target, reporting, rows = loadout_from_store(
+            self.conn, ["evt-1"], "sneasler", "item"
+        )
+        self.assertEqual((target, reporting), (4, 3))
+        self.assertEqual(
+            [(row["value"], row["sheets_with_value"]) for row in rows],
+            [("Focus Sash", 2), ("Leftovers", 1)],
+        )
+        _, reporting, rows = loadout_from_store(
+            self.conn, ["evt-1"], "sneasler", "ability"
+        )
+        self.assertEqual(
+            [(row["value"], row["sheets_with_value"]) for row in rows],
+            [("Technician", 2)],
+        )
+        self.assertEqual(reporting, 2)
+        _, reporting, rows = loadout_from_store(
+            self.conn, ["evt-1"], "sneasler", "nature"
+        )
+        self.assertEqual(reporting, 4)
+        self.assertEqual(
+            [(row["value"], row["sheets_with_value"]) for row in rows],
+            [("Neutral", 2), ("Jolly", 1), ("hardy", 1)],
+        )
+        self.assertEqual(
+            [(row["value"], row["sheets_with_value"]) for row in rows[0]["reported"]],
+            [("Docile", 1), ("Hardy", 1)],
+        )
+
+    def test_top_cut_applies_per_entry(self):
+        target, reporting, rows = loadout_from_store(
+            self.conn, ["evt-1"], "sneasler", "item", top_cut=2
+        )
+        self.assertEqual((target, reporting), (2, 2))
+        self.assertEqual(
+            rows,
+            [
+                {"value": "Focus Sash", "sheets_with_value": 2, "share_pct": 100.0},
+            ],
+        )
 
 
 if __name__ == "__main__":

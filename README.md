@@ -2,7 +2,7 @@
 
 A Python CLI and Streamlit dashboard for exploring which Pokémon appear on published competitive team sheets and who their most common teammates are. It analyzes a single Limitless tournament or pools events from one regulation, and can export the full ranking to CSV.
 
-**Project status:** Single-event usage and teammate analysis, multi-event pooled selection, and the Streamlit dashboard are working. Team-building tools are planned in the [roadmap](ROADMAP.md).
+**Project status:** Single-event usage, teammate, and loadout-spread analysis, multi-event pooled selection, and the Streamlit dashboard are working. Team-building tools are planned in the [roadmap](ROADMAP.md).
 
 ## Quick start
 
@@ -39,7 +39,8 @@ The default live event is the [Chaos League Sunday Slam #120](https://play.limit
 | --- | --- |
 | `--event ID` | Fetch standings for a specific Limitless event. |
 | `--from-file PATH` | Read local standings JSON instead of fetching an event. |
-| `--teammates POKEMON_ID` | Rank teammates for a Pokémon ID, such as `sneasler`. Use the `pokemon_id` column in a usage CSV to find IDs. |
+| `--teammates POKEMON_ID` | Rank teammates for a Pokémon ID, such as `sneasler`. Use the `pokemon_id` column in a usage CSV to find IDs. Cannot be combined with `--loadout`. |
+| `--loadout POKEMON_ID` | Report the item, ability, and nature spreads for a Pokémon ID, such as `sneasler`. Each spread divides by the sheets reporting that attribute and states its own sample size; the five neutral natures group into one statistical slice whose subrows show the exact natures as reported; reported values count as-is, garbage included. Use the `pokemon_id` column in a usage CSV to find IDs. Cannot be combined with `--teammates`. |
 | `--top-cut N` | Only include entries with reported placings from 1 through N. |
 | `--limit N` | Limit terminal rows; defaults to 10. |
 | `--csv PATH` | Export all rows for the selected analysis, regardless of `--limit`, when results are available. |
@@ -55,7 +56,7 @@ The live source is the [Limitless Play tournament API](https://docs.limitlesstcg
 ```text
 usage.py                  # CLI: fetch standings, calculate rankings, export CSV
 app.py                    # Streamlit dashboard (presentation over the shared analytics)
-analytics.py              # Usage, teammate, and pooled-usage analytics shared by CLI and dashboard
+analytics.py              # Usage, teammate, loadout-spread, and pooled-usage analytics shared by CLI and dashboard
 regulations.py            # Regulation domain: tokens, official schedule, and period resolution shared by CLI and dashboard
 storage.py                # SQLite storage layer (ingest, query snapshots)
 schema.sql                # SQLite schema for events, entries, and sheets

@@ -1,8 +1,9 @@
 """Tests for the shared analytics module.
 
 Seams under test: the public functions in analytics.py —
-calculate_usage, calculate_teammates, and calculate_pooled_usage —
-plus the usage.py re-export seam that keeps CLI imports green.
+calculate_usage, calculate_teammates, calculate_loadout, and
+calculate_pooled_usage — plus the usage.py re-export seam that keeps
+CLI imports green.
 """
 
 import unittest
@@ -11,6 +12,7 @@ import analytics
 import usage
 
 from analytics import (
+    calculate_loadout,
     calculate_pooled_usage,
     calculate_teammates,
     calculate_usage,
@@ -167,6 +169,199 @@ class PooledUsageTests(unittest.TestCase):
         self.assertNotEqual(rows[0]["usage_pct"], 75.0)
 
 
+class LoadoutAnalyticsTests(unittest.TestCase):
+    """calculate_loadout in analytics.py: each attribute gives every
+    usable sheet containing the target exactly one slice, sheets not
+    reporting the attribute stay out of that attribute's denominator,
+    the five neutral natures collapse into one statistical slice while
+    its reported subrows keep the exact natures, and reported values
+    count as-is — garbage included."""
+
+    STANDINGS = [
+        {
+            "placing": 1,
+            "decklist": [
+                {
+                    "id": "sneasler",
+                    "name": "Sneasler",
+                    "item": "Focus Sash",
+                    "ability": "Technician",
+                    "nature": "Jolly",
+                },
+                {
+                    "id": "garchomp",
+                    "name": "Garchomp",
+                    "item": "Choice Band",
+                    "ability": "Sand Veil",
+                    "nature": "Adamant",
+                },
+            ],
+        },
+        {
+            "placing": 2,
+            "decklist": [
+                {
+                    "id": "sneasler",
+                    "name": "Sneasler",
+                    "item": "Focus Sash",
+                    "ability": "Technician",
+                    "nature": "Hardy",
+                },
+            ],
+        },
+        {
+            "placing": 3,
+            "decklist": [
+                {
+                    "id": "sneasler",
+                    "name": "Sneasler",
+                    "item": "Leftovers",
+                    "nature": "Docile",
+                },
+            ],
+        },
+        {"placing": 4, "decklist": [{"id": "garchomp", "name": "Garchomp"}]},
+        {"placing": 5},
+    ]
+
+    def test_item_spread_divides_by_reporting_sheets(self):
+        sheets_with_target, sheets_reporting, rows = calculate_loadout(
+            self.STANDINGS, "sneasler", "item"
+        )
+        self.assertEqual((sheets_with_target, sheets_reporting), (3, 3))
+        self.assertEqual(
+            rows,
+            [
+                {"value": "Focus Sash", "sheets_with_value": 2, "share_pct": 66.67},
+                {"value": "Leftovers", "sheets_with_value": 1, "share_pct": 33.33},
+            ],
+        )
+
+    def test_slice_row_schema_is_pinned(self):
+        _, _, rows = calculate_loadout(self.STANDINGS, "sneasler", "item")
+        self.assertEqual(set(rows[0]), {"value", "sheets_with_value", "share_pct"})
+
+    def test_ability_excludes_non_reporting_sheets_from_denominator(self):
+        # The third sneasler sheet reports no ability, so the ability
+        # denominator is 2, not the 3 sheets containing the target.
+        _, sheets_reporting, rows = calculate_loadout(
+            self.STANDINGS, "sneasler", "ability"
+        )
+        self.assertEqual(sheets_reporting, 2)
+        self.assertEqual(
+            rows,
+            [
+                {"value": "Technician", "sheets_with_value": 2, "share_pct": 100.0},
+            ],
+        )
+
+    def test_neutral_natures_group_into_one_slice(self):
+        _, _, rows = calculate_loadout(self.STANDINGS, "sneasler", "nature")
+        # Hardy and Docile collapse into the Neutral slice; the exact
+        # natures survive as reported subrows, and Jolly stands alone.
+        self.assertEqual(
+            [
+                (row["value"], row["sheets_with_value"], row["share_pct"])
+                for row in rows
+            ],
+            [("Neutral", 2, 66.67), ("Jolly", 1, 33.33)],
+        )
+        neutral = rows[0]
+        self.assertEqual(
+            [
+                (row["value"], row["sheets_with_value"], row["share_pct"])
+                for row in neutral["reported"]
+            ],
+            [("Docile", 1, 33.33), ("Hardy", 1, 33.33)],
+        )
+        # Slice shares sum to 100% over the reporting sheets.
+        self.assertAlmostEqual(sum(row["share_pct"] for row in rows), 100.0, places=1)
+
+    def test_only_nature_slices_carry_reported_subrows(self):
+        _, _, rows = calculate_loadout(self.STANDINGS, "sneasler", "item")
+        self.assertNotIn("reported", rows[0])
+
+    def test_garbage_values_count_as_is(self):
+        standings = [
+            {
+                "placing": 1,
+                "decklist": [
+                    {"id": "sneasler", "item": "x", "ability": "", "nature": "hardy"},
+                ],
+            },
+            {
+                "placing": 2,
+                "decklist": [
+                    {"id": "sneasler", "item": None, "ability": 42, "nature": "   "},
+                ],
+            },
+            {
+                "placing": 3,
+                "decklist": [
+                    {"id": "sneasler", "item": "Focus Sash", "nature": "Hardy"},
+                ],
+            },
+        ]
+        # Blank, None, and non-string values stay out of the denominator;
+        # "x" and lowercase "hardy" count as their own slices.
+        _, sheets_reporting, rows = calculate_loadout(standings, "sneasler", "item")
+        self.assertEqual(sheets_reporting, 2)
+        self.assertEqual(
+            [(row["value"], row["sheets_with_value"]) for row in rows],
+            [("Focus Sash", 1), ("x", 1)],
+        )
+        _, sheets_reporting, rows = calculate_loadout(standings, "sneasler", "ability")
+        self.assertEqual((sheets_reporting, rows), (0, []))
+        _, sheets_reporting, rows = calculate_loadout(standings, "sneasler", "nature")
+        self.assertEqual(sheets_reporting, 2)
+        self.assertEqual(
+            [(row["value"], row["sheets_with_value"]) for row in rows],
+            [("Neutral", 1), ("hardy", 1)],
+        )
+
+    def test_top_cut_limits_cohort(self):
+        sheets_with_target, sheets_reporting, rows = calculate_loadout(
+            self.STANDINGS, "sneasler", "item", top_cut=2
+        )
+        self.assertEqual((sheets_with_target, sheets_reporting), (2, 2))
+        self.assertEqual(
+            [(row["value"], row["sheets_with_value"]) for row in rows],
+            [("Focus Sash", 2)],
+        )
+
+    def test_target_absent_returns_empty(self):
+        self.assertEqual(
+            calculate_loadout(self.STANDINGS, "mew", "item"), (0, 0, [])
+        )
+
+    def test_duplicate_target_slots_count_first_slot_only(self):
+        standings = [
+            {
+                "placing": 1,
+                "decklist": [
+                    {"id": "sneasler", "item": "Focus Sash"},
+                    {"id": "sneasler", "item": "Leftovers"},
+                ],
+            },
+        ]
+        sheets_with_target, sheets_reporting, rows = calculate_loadout(
+            standings, "sneasler", "item"
+        )
+        self.assertEqual((sheets_with_target, sheets_reporting), (1, 1))
+        self.assertEqual(
+            rows,
+            [{"value": "Focus Sash", "sheets_with_value": 1, "share_pct": 100.0}],
+        )
+
+    def test_invalid_standings_raises(self):
+        with self.assertRaises(ValueError):
+            calculate_loadout("not a list", "sneasler", "item")
+
+    def test_unknown_attribute_raises(self):
+        with self.assertRaises(ValueError):
+            calculate_loadout(self.STANDINGS, "sneasler", "move")
+
+
 class UsageReExportTests(unittest.TestCase):
     """The CLI seam: usage.py re-exports the shared analytics functions,
     so existing imports (from usage import calculate_usage, ...) keep
@@ -177,6 +372,9 @@ class UsageReExportTests(unittest.TestCase):
 
     def test_usage_reexports_calculate_teammates(self):
         self.assertIs(usage.calculate_teammates, analytics.calculate_teammates)
+
+    def test_usage_reexports_calculate_loadout(self):
+        self.assertIs(usage.calculate_loadout, analytics.calculate_loadout)
 
 
 if __name__ == "__main__":

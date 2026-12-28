@@ -147,6 +147,9 @@ class SelectEventsTests(unittest.TestCase):
         self.assertEqual(summary["rows"][1]["pokemon_id"], "garchomp")
         self.assertEqual(summary["rows"][2]["pokemon_id"], "rillaboom")
         self.assertEqual(summary["rows"][1]["usage_pct"], 40.0)
+        # The selection echoes the event IDs it ingested, so callers can
+        # re-query the store for exactly those events.
+        self.assertEqual(summary["event_ids"], ["md-evt-1", "md-evt-2"])
 
     def test_select_events_imports_only_the_named_events(self):
         summary = self._select(names=["Pokestoppable #13 (M-D)"])
@@ -450,9 +453,57 @@ class SelectEventsScheduleTests(unittest.TestCase):
 
 class CliDispatchTests(unittest.TestCase):
     """usage.main dispatch: --regulation and --events trigger the
-    multi-event selection path, and --from-file, --top-cut, --limit, and
-    --csv keep working alongside them. Output is asserted against a
-    mocked selection summary, so the test stays offline."""
+    multi-event selection path, --loadout reports item, ability, and
+    nature spreads on either source, and --from-file, --top-cut,
+    --limit, and --csv keep working alongside them. Output is asserted
+    against a mocked selection summary, so the test stays offline."""
+
+    # Inline standings with reported loadout for the --loadout dispatch
+    # tests: three sheets hold sneasler, one reports no ability.
+    LOADOUT_STANDINGS = [
+        {
+            "placing": 1,
+            "decklist": [
+                {
+                    "id": "sneasler",
+                    "name": "Sneasler",
+                    "item": "Focus Sash",
+                    "ability": "Technician",
+                    "nature": "Jolly",
+                },
+                {
+                    "id": "garchomp",
+                    "name": "Garchomp",
+                    "item": "Choice Band",
+                    "ability": "Sand Veil",
+                    "nature": "Adamant",
+                },
+            ],
+        },
+        {
+            "placing": 2,
+            "decklist": [
+                {
+                    "id": "sneasler",
+                    "name": "Sneasler",
+                    "item": "Focus Sash",
+                    "ability": "Technician",
+                    "nature": "Hardy",
+                },
+            ],
+        },
+        {
+            "placing": 3,
+            "decklist": [
+                {
+                    "id": "sneasler",
+                    "name": "Sneasler",
+                    "item": "Leftovers",
+                    "nature": "Docile",
+                },
+            ],
+        },
+    ]
 
     def setUp(self):
         self.summary = {
@@ -460,6 +511,7 @@ class CliDispatchTests(unittest.TestCase):
             "event_count": 2,
             "eligible_entries": 7,
             "usable_sheets": 5,
+            "event_ids": ["md-evt-1", "md-evt-2"],
             "rows": [
                 {"pokemon": "Sneasler", "teams_with_pokemon": 3, "usage_pct": 60.0},
                 {"pokemon": "Garchomp", "teams_with_pokemon": 2, "usage_pct": 40.0},
@@ -469,9 +521,20 @@ class CliDispatchTests(unittest.TestCase):
         fd = tempfile.NamedTemporaryFile(suffix=".csv", delete=False)
         self.csv_path = Path(fd.name)
         fd.close()
+        fd = tempfile.NamedTemporaryFile(suffix=".json", delete=False)
+        self.loadout_path = Path(fd.name)
+        fd.close()
 
     def tearDown(self):
         self.csv_path.unlink()
+        self.loadout_path.unlink()
+
+    def _write_loadout_file(self):
+        """Write the inline loadout standings and return the file path."""
+        self.loadout_path.write_text(
+            json.dumps(self.LOADOUT_STANDINGS), encoding="utf-8"
+        )
+        return self.loadout_path
 
     def _run(self, argv):
         """Run usage.main with mocked argv, selection, CSV export, stdout.
@@ -621,6 +684,137 @@ class CliDispatchTests(unittest.TestCase):
         self.assertEqual(ctx.exception.code, 2)
         self.assertEqual(select.call_args_list, [])
         self.assertIn("cannot be combined", stderr.getvalue())
+
+    def test_loadout_flag_reports_all_three_spreads(self):
+        path = self._write_loadout_file()
+        _, _, output, _ = self._run(["--from-file", str(path), "--loadout", "sneasler"])
+        self.assertIn("loadout of sneasler", output)
+        self.assertIn("3 usable team sheets contained sneasler.", output)
+        # Each spread states its own sample size: the third sheet
+        # reports no ability, so its denominator is 2, not 3.
+        self.assertIn("Item — 3 sheets reporting", output)
+        self.assertIn("Ability — 2 sheets reporting", output)
+        self.assertIn("Nature — 3 sheets reporting", output)
+        self.assertIn("Focus Sash", output)
+        self.assertIn("Leftovers", output)
+        self.assertIn("Technician", output)
+        # The neutral slice shows the exact natures as subrows.
+        self.assertIn("Neutral", output)
+        self.assertIn("Hardy", output)
+        self.assertIn("Docile", output)
+        self.assertIn("Jolly", output)
+
+    def test_loadout_top_cut_changes_the_header_and_cohort(self):
+        path = self._write_loadout_file()
+        _, _, output, _ = self._run(
+            ["--from-file", str(path), "--loadout", "sneasler", "--top-cut", "2"]
+        )
+        self.assertIn("Top 2 | loadout of sneasler", output)
+        self.assertIn("2 usable team sheets contained sneasler.", output)
+
+    def test_loadout_limit_truncates_slice_rows(self):
+        path = self._write_loadout_file()
+        _, _, output, _ = self._run(
+            ["--from-file", str(path), "--loadout", "sneasler", "--limit", "1"]
+        )
+        self.assertIn("Focus Sash", output)
+        self.assertNotIn("Leftovers", output)
+
+    def test_loadout_csv_writes_flat_rows_for_every_attribute(self):
+        path = self._write_loadout_file()
+        _, write, output, _ = self._run(
+            ["--from-file", str(path), "--loadout", "sneasler", "--csv", str(self.csv_path)]
+        )
+        rows = write.call_args.args[1]
+        # 2 item slices + 1 ability slice + 3 nature rows (the Neutral
+        # slice contributes its two exact natures, plus Jolly).
+        self.assertEqual(len(rows), 6)
+        by_value = {(row["attribute"], row["value"]): row for row in rows}
+        self.assertEqual(by_value[("item", "Focus Sash")]["slice"], "Focus Sash")
+        self.assertEqual(by_value[("nature", "Docile")]["slice"], "Neutral")
+        self.assertEqual(by_value[("nature", "Jolly")]["slice"], "Jolly")
+        self.assertIn("Saved 6 rows", output)
+
+    def test_loadout_multi_event_path_uses_the_stored_selection(self):
+        # The named selection resolved to one event; the spreads must be
+        # computed over exactly that stored event.
+        self.summary["event_ids"] = ["md-evt-2"]
+        calls = []
+
+        def fake_loadout(conn, event_ids, target_id, attribute, top_cut=None):
+            calls.append((conn, tuple(event_ids), target_id, attribute, top_cut))
+            if attribute == "item":
+                return (
+                    3,
+                    3,
+                    [{"value": "Focus Sash", "sheets_with_value": 3, "share_pct": 100.0}],
+                )
+            if attribute == "ability":
+                return (
+                    3,
+                    2,
+                    [{"value": "Technician", "sheets_with_value": 2, "share_pct": 100.0}],
+                )
+            return (
+                3,
+                3,
+                [
+                    {
+                        "value": "Neutral",
+                        "sheets_with_value": 3,
+                        "share_pct": 100.0,
+                        "reported": [],
+                    }
+                ],
+            )
+
+        with mock.patch(
+            "sys.argv", ["usage.py", "--events", "Pokestoppable #13", "--loadout", "sneasler"]
+        ), \
+             mock.patch.object(usage, "select_events", return_value=self.summary), \
+             mock.patch.object(
+                 usage,
+                 "latest_regulation",
+                 return_value=Detection(
+                     regulation=DEFAULT_REGULATION,
+                     source="default",
+                     evidence="mocked detection",
+                 ),
+             ), \
+             mock.patch.object(usage, "init_db") as init, \
+             mock.patch.object(usage, "loadout_from_store", side_effect=fake_loadout), \
+             mock.patch("sys.stdout", io.StringIO()) as stdout:
+            usage.main()
+        # One call per attribute, over exactly the selected events.
+        self.assertEqual([call[3] for call in calls], ["item", "ability", "nature"])
+        self.assertTrue(
+            all(call[1] == ("md-evt-2",) and call[2] == "sneasler" for call in calls)
+        )
+        self.assertEqual(init.call_args.args[0], DEFAULT_DB_PATH)
+        output = stdout.getvalue()
+        self.assertIn("M-D | All standings entries | loadout of sneasler", output)
+        self.assertIn("3 usable team sheets contained sneasler.", output)
+        self.assertIn("Item — 3 sheets reporting", output)
+        # The loadout flag replaces the pooled-usage table.
+        self.assertNotIn("pooled usage", output)
+
+    def test_loadout_and_teammates_are_mutually_exclusive(self):
+        with mock.patch(
+            "sys.argv", ["usage.py", "--loadout", "sneasler", "--teammates", "garchomp"]
+        ), \
+             mock.patch("sys.stderr", io.StringIO()) as stderr:
+            with self.assertRaises(SystemExit) as ctx:
+                usage.main()
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("not allowed with", stderr.getvalue())
+
+    def test_loadout_target_absent_skips_the_csv_export(self):
+        path = self._write_loadout_file()
+        _, write, output, _ = self._run(
+            ["--from-file", str(path), "--loadout", "mew", "--csv", str(self.csv_path)]
+        )
+        self.assertIn("No loadout to report", output)
+        self.assertEqual(write.call_args_list, [])
 
 
 if __name__ == "__main__":

@@ -13,6 +13,13 @@ ascending.
 from collections import Counter
 from typing import Any
 
+# The loadout attributes the CLI and dashboard can spread over.
+LOADOUT_ATTRIBUTES = ("item", "ability", "nature")
+
+# The five natures with no stat modifiers. Statistics collapse them
+# into one "Neutral" slice; displays still show the exact nature.
+NEUTRAL_NATURES = frozenset({"Hardy", "Docile", "Bashful", "Quirky", "Serious"})
+
 
 def _validate_standings(standings: list[dict[str, Any]]) -> None:
     """Raise ValueError unless standings is a list of entry dicts."""
@@ -20,6 +27,24 @@ def _validate_standings(standings: list[dict[str, Any]]) -> None:
         not isinstance(entry, dict) for entry in standings
     ):
         raise ValueError("Expected a JSON array of standings entries.")
+
+
+def _in_top_cut(placing: Any, top_cut: int | None) -> bool:
+    """Whether an entry's placing survives the top cut.
+
+    Args:
+        placing: The entry's placing value, possibly missing or
+            malformed.
+        top_cut: The cut boundary, or None to include every placing.
+
+    Returns:
+        True when the entry belongs to the cohort: every placing when
+        top_cut is None, otherwise only numeric placings from 1 through
+        top_cut.
+    """
+    if top_cut is None:
+        return True
+    return isinstance(placing, (int, float)) and 1 <= placing <= top_cut
 
 
 def _usable_teams(
@@ -49,10 +74,7 @@ def _usable_teams(
     names: dict[str, str] = {}
 
     for entry in standings:
-        placing = entry.get("placing")
-        if top_cut is not None and not (
-            isinstance(placing, (int, float)) and 1 <= placing <= top_cut
-        ):
+        if not _in_top_cut(entry.get("placing"), top_cut):
             continue
         eligible_entries += 1
 
@@ -202,6 +224,152 @@ def calculate_teammates(
         for species_id in ranked
     ]
     return teams_with_target, rows
+
+
+def _target_slots(
+    standings: list[dict[str, Any]], target_id: str, top_cut: int | None
+) -> tuple[int, list[dict[str, Any]]]:
+    """Collect the first target slot of every usable sheet in the cohort.
+
+    One slot per sheet: when a sheet lists the target more than once,
+    only the first matching slot counts, matching the one-species-per-
+    team deduplication of _usable_teams.
+
+    Args:
+        standings: A list of standings entry dicts.
+        target_id: The lowercase species ID to look for on each sheet.
+        top_cut: Include only entries with placing 1 through top_cut.
+            Pass None to include every placing.
+
+    Returns:
+        A 2-tuple of (sheets_with_target, slots) where
+        sheets_with_target (int) is the number of sheets containing
+        target_id, and slots (list[dict]) holds one target slot dict
+        per such sheet, in standings order.
+
+    Raises:
+        ValueError: If standings is not a list of dicts.
+    """
+    _validate_standings(standings)
+
+    sheets_with_target = 0
+    slots: list[dict[str, Any]] = []
+
+    for entry in standings:
+        if not _in_top_cut(entry.get("placing"), top_cut):
+            continue
+
+        sheet = entry.get("decklist")
+        if not isinstance(sheet, list) or not sheet:
+            continue
+
+        for pokemon in sheet:
+            if not isinstance(pokemon, dict):
+                continue
+            species_id = pokemon.get("id")
+            if not isinstance(species_id, str) or not species_id.strip():
+                continue
+            if species_id == target_id:
+                slots.append(pokemon)
+                sheets_with_target += 1
+                break
+
+    return sheets_with_target, slots
+
+
+def calculate_loadout(
+    standings: list[dict[str, Any]],
+    target_id: str,
+    attribute: str,
+    top_cut: int | None = None,
+) -> tuple[int, int, list[dict[str, Any]]]:
+    """Spread the target species' loadout over one attribute.
+
+    Every usable sheet containing target_id contributes exactly one
+    slice of the attribute. Sheets not reporting the attribute — a
+    missing, blank, or non-string value — stay out of that attribute's
+    denominator, so each spread states its own sample size. Reported
+    values count as-is: garbage like an empty-string item or a
+    lowercase nature becomes its own low-count slice rather than being
+    filtered. The five neutral natures collapse into one "Neutral"
+    statistical slice; its row additionally carries a "reported" list
+    keeping the exact natures as subrows.
+
+    Args:
+        standings: A list of standings entry dicts in the shape returned
+            by the Limitless API or reconstructed by storage.get_standings.
+        target_id: The lowercase species ID to report the loadout of
+            (e.g. ``"sneasler"``).
+        attribute: One of LOADOUT_ATTRIBUTES ("item", "ability",
+            "nature").
+        top_cut: Include only entries with placing 1 through top_cut.
+            Pass None to include every placing.
+
+    Returns:
+        A 3-tuple of (sheets_with_target, sheets_reporting, rows) where
+        sheets_with_target (int) is the number of usable sheets
+        containing target_id, sheets_reporting (int) is the number of
+        those sheets reporting the attribute — the denominator — and
+        rows (list[dict]) holds one dict per slice, sorted by count
+        descending then slice value ascending, keyed by value,
+        sheets_with_value, and share_pct. The "Neutral" nature slice
+        additionally carries "reported": a list of dicts with the same
+        keys, one per exact neutral nature as reported, using the same
+        sheets_reporting denominator.
+
+    Raises:
+        ValueError: If standings is not a list of dicts, or attribute
+            is not one of LOADOUT_ATTRIBUTES.
+    """
+    if attribute not in LOADOUT_ATTRIBUTES:
+        raise ValueError(
+            f"Expected a loadout attribute from {LOADOUT_ATTRIBUTES}."
+        )
+
+    sheets_with_target, slots = _target_slots(standings, target_id, top_cut)
+
+    counts: Counter[str] = Counter()
+    components: Counter[str] = Counter()
+    sheets_reporting = 0
+
+    for slot in slots:
+        value = slot.get(attribute)
+        if not isinstance(value, str) or not value.strip():
+            # Not reported: excluded from this attribute's denominator.
+            continue
+        sheets_reporting += 1
+        if attribute == "nature" and value in NEUTRAL_NATURES:
+            counts["Neutral"] += 1
+            components[value] += 1
+        else:
+            counts[value] += 1
+
+    # Negative count for descending order; the slice value as tiebreaker
+    # ensures deterministic output regardless of Counter internal order.
+    ranked = sorted(counts, key=lambda slice_value: (-counts[slice_value], slice_value))
+    rows: list[dict[str, Any]] = []
+    for slice_value in ranked:
+        row: dict[str, Any] = {
+            "value": slice_value,
+            "sheets_with_value": counts[slice_value],
+            "share_pct": round(100 * counts[slice_value] / sheets_reporting, 2),
+        }
+        if slice_value == "Neutral":
+            row["reported"] = [
+                {
+                    "value": nature,
+                    "sheets_with_value": components[nature],
+                    "share_pct": round(
+                        100 * components[nature] / sheets_reporting, 2
+                    ),
+                }
+                for nature in sorted(
+                    components, key=lambda value: (-components[value], value)
+                )
+            ]
+        rows.append(row)
+
+    return sheets_with_target, sheets_reporting, rows
 
 
 def calculate_pooled_usage(

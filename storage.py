@@ -200,8 +200,9 @@ def ingest_event(
                 # The API reports moves as 'attacks'; VGC sheets carry
                 # exactly four, one column each. Reported values count
                 # as-is — no validation or normalization (issue #9).
+                # Copy before padding so the caller's slot stays intact.
                 attacks = pokemon.get("attacks")
-                moves = (attacks if isinstance(attacks, list) else [])[:4]
+                moves = list(attacks) if isinstance(attacks, list) else []
                 moves += [None] * (4 - len(moves))
                 cursor.execute(
                     """INSERT INTO sheets

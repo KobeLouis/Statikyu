@@ -30,5 +30,13 @@
     "name": "Chaos League Sunday Slam #120 (M-C)",
     "date": "2026-03-15T17:00:00.000Z",
     "players": 48
+  },
+  {
+    "id": "deadbeefcafebabe00000001",
+    "game": "VGC",
+    "format": "CUSTOM",
+    "name": "Charity Christmas Cup (M-B)",
+    "date": "2026-01-10T17:00:00.000Z",
+    "players": 16
   }
 ]

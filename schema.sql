@@ -19,7 +19,14 @@ CREATE TABLE IF NOT EXISTS sheets (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     entry_id INTEGER NOT NULL REFERENCES entries(id),
     pokemon_id TEXT NOT NULL,
-    pokemon_name TEXT NOT NULL
+    pokemon_name TEXT NOT NULL,
+    item TEXT,
+    ability TEXT,
+    nature TEXT,
+    move_1 TEXT,
+    move_2 TEXT,
+    move_3 TEXT,
+    move_4 TEXT
 );
 
 CREATE INDEX IF NOT EXISTS idx_entries_placing ON entries(event_id, placing);

@@ -270,11 +270,12 @@ class LatestRegulationTests(unittest.TestCase):
         return result
 
     def test_detects_the_majority_regulation(self):
-        # The fixture listing holds three M-D events and one M-C event.
+        # The fixture listing holds three M-D events, one M-C event, and
+        # one M-B event.
         result = self._detect(self.tournaments)
         self.assertEqual(result.regulation, "M-D")
         self.assertEqual(result.source, "detection")
-        self.assertIn("3 of 4", result.evidence)
+        self.assertIn("3 of 5", result.evidence)
         # The evidence names the newest M-D event so the UI can show it.
         self.assertIn("Chaos League Sunday Slam #121", result.evidence)
         self.assertIn("2026-12-13", result.evidence)

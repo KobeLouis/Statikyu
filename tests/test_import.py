@@ -3,8 +3,10 @@
 Seams under test: select_events and pooled_usage_from_store in usage.py,
 driven by injected fetchers serving tests/fixtures/tournaments.json and
 tests/fixtures/standings.json — recorded API response shapes taken from
-the Limitless developer docs. The fetch_* network seams stay untested
-offline, matching the existing convention.
+the Limitless developer docs. The M-B event's standings carry Loadout
+fields in the API's decklist-slot shape (issue #9); the other events
+predate loadout ingest and keep id/name-only slots. The fetch_* network
+seams stay untested offline, matching the existing convention.
 """
 
 import json
@@ -12,7 +14,13 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from storage import get_event_info, get_pool_stats, init_db, list_event_ids
+from storage import (
+    get_event_info,
+    get_pool_stats,
+    get_standings,
+    init_db,
+    list_event_ids,
+)
 from usage import extract_regulation, pooled_usage_from_store, select_events
 
 TOURNAMENT_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "tournaments.json"
@@ -246,6 +254,112 @@ class PooledUsageFromStoreTests(unittest.TestCase):
         self.assertEqual(by_id["sneasler"]["usage_pct"], 50.0)
         # list_event_ids mirrors the scoping.
         self.assertEqual(list_event_ids(self.conn, regulation="M-C"), [MC_EVENT_ID])
+
+
+class LoadoutFixtureTests(unittest.TestCase):
+    """The fixture's M-B event carries loadout-bearing standings
+    (issue #9): after select_events imports it, get_standings returns
+    the loadout fields verbatim, and the pre-change M-D events still
+    round-trip as id/name-only slots."""
+
+    MB_EVENT_ID = "deadbeefcafebabe00000001"
+
+    def setUp(self):
+        self.tournaments, self.standings = _load_fixtures()
+        self.fetchers = _FakeFetchers(self.tournaments, self.standings)
+        fd = tempfile.NamedTemporaryFile(suffix=".db", delete=False)
+        self.db_path = Path(fd.name)
+        fd.close()
+
+    def tearDown(self):
+        self.db_path.unlink()
+
+    def _import(self, regulation):
+        """Import one regulation through the fake fetchers; return the
+        selection summary and an open connection to the store."""
+        summary = select_events(
+            regulation=regulation,
+            db_path=self.db_path,
+            listing_fetcher=self.fetchers.listing,
+            periods_fetcher=self.fetchers.periods,
+            details_fetcher=self.fetchers.details,
+            standings_fetcher=self.fetchers.standings,
+        )
+        return summary, init_db(self.db_path)
+
+    def test_loadout_survives_the_import_path(self):
+        summary, conn = self._import("M-B")
+        try:
+            # The fixture holds one M-B event: 3 entries, 3 usable sheets.
+            self.assertEqual(summary["event_count"], 1)
+            self.assertEqual(
+                (summary["eligible_entries"], summary["usable_sheets"]), (3, 3)
+            )
+
+            standings = get_standings(conn, self.MB_EVENT_ID)
+            self.assertEqual(len(standings), 3)
+            by_placing = {entry["placing"]: entry for entry in standings}
+
+            # The first-place sheet carries full loadout on every slot.
+            slots = {slot["id"]: slot for slot in by_placing[1]["decklist"]}
+            self.assertEqual(
+                slots["meganium"],
+                {
+                    "id": "meganium",
+                    "name": "Meganium",
+                    "item": "Magearnite",
+                    "ability": "Overgrow",
+                    "nature": "Hardy",
+                    "attacks": [
+                        "Synthesis",
+                        "Giga Drain",
+                        "Reflect",
+                        "Light Screen",
+                    ],
+                },
+            )
+            # A form variant holds its own stone; tera is never stored.
+            self.assertEqual(slots["floette-eternal"]["item"], "Floettite")
+            self.assertNotIn("tera", slots["floette-eternal"])
+
+            # The second-place sheet: a suffixed stone, a garbage item,
+            # a null ability, and a two-move sheet.
+            slots = {slot["id"]: slot for slot in by_placing[2]["decklist"]}
+            self.assertEqual(slots["raichu"]["item"], "Raichunite X")
+            self.assertEqual(slots["meganium"]["item"], "x")
+            self.assertNotIn("ability", slots["meganium"])
+            self.assertEqual(
+                slots["meganium"]["attacks"], ["Synthesis", "Giga Drain"]
+            )
+
+            # The third-place sheet: item and nature reported, ability
+            # and moves null — those keys stay absent.
+            slots = {slot["id"]: slot for slot in by_placing[3]["decklist"]}
+            rillaboom = slots["rillaboom"]
+            self.assertEqual(rillaboom["item"], "Leftovers")
+            self.assertEqual(rillaboom["nature"], "Adamant")
+            self.assertNotIn("ability", rillaboom)
+            self.assertNotIn("attacks", rillaboom)
+        finally:
+            conn.close()
+
+    def test_prechange_events_round_trip_without_loadout(self):
+        _, conn = self._import("M-D")
+        try:
+            md_ids = [
+                entry["id"]
+                for entry in self.tournaments
+                if extract_regulation(entry["name"]) == "M-D"
+            ]
+            self.assertEqual(len(md_ids), 3)
+            # The M-D events predate loadout ingest: their slots must
+            # reconstruct exactly as before, id and name only.
+            for event_id in md_ids:
+                for entry in get_standings(conn, event_id):
+                    for slot in entry["decklist"]:
+                        self.assertEqual(set(slot), {"id", "name"})
+        finally:
+            conn.close()
 
 
 if __name__ == "__main__":

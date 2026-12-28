@@ -20,6 +20,37 @@ from datetime import datetime, timezone
 # directory is gitignored, so select_events creates its parent folder.
 DEFAULT_DB_PATH = "data/statikyu.db"
 
+# Loadout columns the sheets table carries beyond the species itself
+# (issue #9). Databases created before the loadout change keep their old
+# tables; _migrate_sheets adds whatever is missing on init.
+_LOADOUT_COLUMNS = (
+    "item",
+    "ability",
+    "nature",
+    "move_1",
+    "move_2",
+    "move_3",
+    "move_4",
+)
+
+
+def _migrate_sheets(conn: sqlite3.Connection) -> None:
+    """Add loadout columns missing from a pre-loadout sheets table.
+
+    init_db runs this on every connect, so databases created before the
+    loadout change gain the columns without a rewrite. Their existing
+    rows keep null loadout and reconstruct without loadout keys.
+
+    Args:
+        conn: An active sqlite3.Connection.
+    """
+    cursor = conn.cursor()
+    cursor.execute("PRAGMA table_info(sheets)")
+    existing = {row[1] for row in cursor.fetchall()}
+    for column in _LOADOUT_COLUMNS:
+        if column not in existing:
+            cursor.execute(f"ALTER TABLE sheets ADD COLUMN {column} TEXT")
+
 
 def _schema_path() -> Path:
     """Return the path to schema.sql relative to this module."""
@@ -44,6 +75,7 @@ def init_db(db_path: str | Path) -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys=ON")
     schema = _schema_path().read_text(encoding="utf-8")
     conn.executescript(schema)
+    _migrate_sheets(conn)
     return conn
 
 
@@ -74,8 +106,11 @@ def ingest_event(
     """Ingest standings into the database.
 
     Upserts the event record and each entry. Deletes old sheets for
-    re-ingested entries and inserts new ones. Idempotent: calling
-    this twice with the same data produces the same counts.
+    re-ingested entries and inserts new ones. Each sheet row persists
+    the reported Loadout — item, ability, nature, and moves — verbatim;
+    values the API leaves null stay null, and tera is deliberately not
+    stored. Idempotent: calling this twice with the same data produces
+    the same counts.
 
     Args:
         conn: An active sqlite3.Connection with foreign keys enabled.
@@ -162,9 +197,27 @@ def ingest_event(
                     continue
                 species_seen.add(species_id)
                 pokemon_name = pokemon.get("name") or species_id
+                # The API reports moves as 'attacks'; VGC sheets carry
+                # exactly four, one column each. Reported values count
+                # as-is — no validation or normalization (issue #9).
+                attacks = pokemon.get("attacks")
+                moves = (attacks if isinstance(attacks, list) else [])[:4]
+                moves += [None] * (4 - len(moves))
                 cursor.execute(
-                    "INSERT INTO sheets (entry_id, pokemon_id, pokemon_name) VALUES (?, ?, ?)",
-                    (entry_id, species_id, pokemon_name),
+                    """INSERT INTO sheets
+                       (entry_id, pokemon_id, pokemon_name,
+                        item, ability, nature,
+                        move_1, move_2, move_3, move_4)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                    (
+                        entry_id,
+                        species_id,
+                        pokemon_name,
+                        pokemon.get("item"),
+                        pokemon.get("ability"),
+                        pokemon.get("nature"),
+                        *moves,
+                    ),
                 )
                 sheets_written += 1
 
@@ -186,7 +239,11 @@ def get_standings(
 
     Returns entries in the same shape expected by calculate_usage and
     calculate_teammates: each dict has a ``placing`` key and optionally
-    a ``decklist`` key with a list of pokemon dicts.
+    a ``decklist`` key with a list of pokemon dicts. Each decklist slot
+    carries its ``id`` and ``name`` plus any Loadout attributes the sheet
+    reported (``item``, ``ability``, ``nature``, and ``attacks``); slots
+    stored without a loadout reconstruct with those keys absent, so
+    sheets that don't report an attribute stay out of its denominator.
 
     Args:
         conn: An active sqlite3.Connection.
@@ -212,7 +269,9 @@ def get_standings(
     where = (" WHERE " + " AND ".join(conditions)) if conditions else ""
 
     cursor.execute(
-        f"""SELECT e.id, e.placing, s.pokemon_id, s.pokemon_name
+        f"""SELECT e.id, e.placing, s.pokemon_id, s.pokemon_name,
+                   s.item, s.ability, s.nature,
+                   s.move_1, s.move_2, s.move_3, s.move_4
             FROM entries e
             LEFT JOIN sheets s ON s.entry_id = e.id
             {where}
@@ -223,17 +282,38 @@ def get_standings(
     # Group results by entry_id
     entries_map: dict[int, dict] = {}
     for row in cursor.fetchall():
-        entry_id, placing, pokemon_id, pokemon_name = row
+        (
+            entry_id,
+            placing,
+            pokemon_id,
+            pokemon_name,
+            item,
+            ability,
+            nature,
+            move_1,
+            move_2,
+            move_3,
+            move_4,
+        ) = row
         if entry_id not in entries_map:
             entries_map[entry_id] = {
                 "placing": placing,
                 "decklist": [],
             }
         if pokemon_id is not None:
-            entries_map[entry_id]["decklist"].append({
-                "id": pokemon_id,
-                "name": pokemon_name or pokemon_id,
-            })
+            slot = {"id": pokemon_id, "name": pokemon_name or pokemon_id}
+            # Null loadout means the sheet didn't report the attribute:
+            # omit the key rather than returning None (issue #9).
+            if item is not None:
+                slot["item"] = item
+            if ability is not None:
+                slot["ability"] = ability
+            if nature is not None:
+                slot["nature"] = nature
+            moves = [m for m in (move_1, move_2, move_3, move_4) if m is not None]
+            if moves:
+                slot["attacks"] = moves
+            entries_map[entry_id]["decklist"].append(slot)
 
     return list(entries_map.values())
 

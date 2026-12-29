@@ -1,9 +1,10 @@
 """Parity tests for the dashboard's data layer.
 
 Seams under test: the dashboard-facing functions in usage.py
-(pooled_usage_for_events, teammates_from_store, loadout_from_store)
-and the storage helpers they lean on (list_event_ids), driven by the
-same fixtures the selection tests use. The Streamlit presentation in app.py is
+(pooled_usage_for_events, teammates_from_store, loadout_from_store,
+move_spread_from_store, sets_from_store) and the storage helpers they
+lean on (list_event_ids), driven by the same fixtures the selection
+tests use. The Streamlit presentation in app.py is
 manual-tested; these tests assert the data the dashboard shows
 matches the CLI for the same selection, per the MVP design in issue
 #8. The fetch_* network seams stay untested offline, matching the
@@ -14,12 +15,20 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from analytics import LOADOUT_ATTRIBUTES, calculate_loadout, calculate_teammates
+from analytics import (
+    LOADOUT_ATTRIBUTES,
+    calculate_loadout,
+    calculate_move_spread,
+    calculate_sets,
+    calculate_teammates,
+)
 from storage import get_standings, init_db, ingest_event, list_event_ids
 from usage import (
     loadout_from_store,
+    move_spread_from_store,
     pooled_usage_for_events,
     select_events,
+    sets_from_store,
     teammates_from_store,
 )
 from tests.test_import import _FakeFetchers, _load_fixtures
@@ -245,6 +254,190 @@ class LoadoutStoreTests(unittest.TestCase):
                 {"value": "Focus Sash", "sheets_with_value": 2, "share_pct": 100.0},
             ],
         )
+
+
+class MoveSpreadStoreTests(unittest.TestCase):
+    """The move-spread seam for the dashboard: move_spread_from_store
+    flattens the stored events and delegates to
+    analytics.calculate_move_spread, so the dashboard's move spread
+    matches the CLI's --loadout analysis for the same sheets. The
+    storage round trip keeps reported moves verbatim and drops slots
+    that report none, so both sides exclude the same sheets from the
+    denominator."""
+
+    STANDINGS = [
+        {
+            "placing": 1,
+            "decklist": [
+                {
+                    "id": "sneasler",
+                    "name": "Sneasler",
+                    "item": "Focus Sash",
+                    "ability": "Technician",
+                    "nature": "Jolly",
+                    "attacks": ["Fake Out", "Dire Claw", "Tera Blast", "Wave Crash"],
+                },
+            ],
+        },
+        {
+            "placing": 2,
+            "decklist": [
+                {
+                    "id": "sneasler",
+                    "name": "Sneasler",
+                    "item": "Focus Sash",
+                    "ability": "Technician",
+                    "nature": "Hardy",
+                    "attacks": ["Wave Crash", "Tera Blast", "Dire Claw", "Fake Out"],
+                },
+            ],
+        },
+        {
+            "placing": 3,
+            "decklist": [
+                {"id": "sneasler", "name": "Sneasler", "item": "Leftovers"},
+            ],
+        },
+    ]
+
+    def setUp(self):
+        self.conn = init_db(":memory:")
+        ingest_event(self.conn, "evt-1", self.STANDINGS, {"name": "Moves Event"})
+
+    def tearDown(self):
+        self.conn.close()
+
+    def test_move_spread_matches_calculate_move_spread(self):
+        expected = calculate_move_spread(self.STANDINGS, "sneasler")
+        actual = move_spread_from_store(self.conn, ["evt-1"], "sneasler")
+        self.assertEqual(actual, expected)
+
+    def test_denominator_excludes_missing_moves_through_the_round_trip(self):
+        # Worked example: sneasler sits on all 3 stored sheets, but the
+        # third reports no moves, so only 2 sheets enter the
+        # membership-based denominator; each reported move sits on both.
+        target, reporting, rows = move_spread_from_store(
+            self.conn, ["evt-1"], "sneasler"
+        )
+        self.assertEqual((target, reporting), (3, 2))
+        self.assertEqual(
+            [(row["value"], row["sheets_with_value"], row["share_pct"]) for row in rows],
+            [
+                ("Dire Claw", 2, 100.0),
+                ("Fake Out", 2, 100.0),
+                ("Tera Blast", 2, 100.0),
+                ("Wave Crash", 2, 100.0),
+            ],
+        )
+
+    def test_top_cut_applies_per_entry(self):
+        target, reporting, rows = move_spread_from_store(
+            self.conn, ["evt-1"], "sneasler", top_cut=1
+        )
+        self.assertEqual((target, reporting), (1, 1))
+        self.assertEqual(len(rows), 4)
+        self.assertTrue(all(row["sheets_with_value"] == 1 for row in rows))
+
+
+class SetsStoreTests(unittest.TestCase):
+    """The sets seam for the dashboard: sets_from_store flattens the
+    stored events and delegates to analytics.calculate_sets, so the
+    dashboard's set panel matches the CLI's --sets analysis for the
+    same sheets. Set identity ignores reported move order through the
+    round trip and collapses the neutral natures."""
+
+    STANDINGS = [
+        {
+            "placing": 1,
+            "decklist": [
+                {
+                    "id": "sneasler",
+                    "name": "Sneasler",
+                    "item": "Focus Sash",
+                    "ability": "Technician",
+                    "nature": "Jolly",
+                    "attacks": ["Fake Out", "Dire Claw", "Tera Blast", "Wave Crash"],
+                },
+            ],
+        },
+        {
+            "placing": 2,
+            "decklist": [
+                {
+                    "id": "sneasler",
+                    "name": "Sneasler",
+                    "item": "Focus Sash",
+                    "ability": "Technician",
+                    "nature": "Hardy",
+                    "attacks": ["Wave Crash", "Tera Blast", "Dire Claw", "Fake Out"],
+                },
+            ],
+        },
+        {
+            "placing": 3,
+            "decklist": [
+                {
+                    "id": "sneasler",
+                    "name": "Sneasler",
+                    "item": "Leftovers",
+                    "nature": "Docile",
+                },
+            ],
+        },
+        {
+            "placing": 4,
+            "decklist": [
+                {"id": "sneasler", "name": "Sneasler", "item": "", "nature": "hardy"},
+            ],
+        },
+    ]
+
+    def setUp(self):
+        self.conn = init_db(":memory:")
+        ingest_event(self.conn, "evt-1", self.STANDINGS, {"name": "Sets Event"})
+
+    def tearDown(self):
+        self.conn.close()
+
+    def test_sets_match_calculate_sets(self):
+        expected = calculate_sets(self.STANDINGS, "sneasler")
+        actual = sets_from_store(self.conn, ["evt-1"], "sneasler")
+        self.assertEqual(actual, expected)
+
+    def test_set_identity_ignores_move_order_through_the_round_trip(self):
+        # Sheets 1 and 2 report the same four moves in different orders;
+        # the Hardy sheet collapses into the Neutral identity, so the
+        # pool holds one Jolly set and one Neutral set over the same
+        # moves. Sheets 3 and 4 add a Leftovers set and a bare set with
+        # the garbage lowercase nature.
+        target, rows = sets_from_store(self.conn, ["evt-1"], "sneasler")
+        self.assertEqual(target, 4)
+        self.assertEqual(
+            [
+                (row["item"], row["ability"], row["nature"], row["sheets_with_set"])
+                for row in rows
+            ],
+            [
+                (None, None, "hardy", 1),
+                ("Focus Sash", "Technician", "Jolly", 1),
+                ("Focus Sash", "Technician", "Neutral", 1),
+                ("Leftovers", None, "Neutral", 1),
+            ],
+        )
+        self.assertTrue(
+            all(row["moves"] == ["Dire Claw", "Fake Out", "Tera Blast", "Wave Crash"]
+                for row in rows if row["item"] == "Focus Sash")
+        )
+
+    def test_shares_sum_to_100_over_sheets_with_target(self):
+        _, rows = sets_from_store(self.conn, ["evt-1"], "sneasler")
+        self.assertAlmostEqual(sum(row["share_pct"] for row in rows), 100.0, places=1)
+
+    def test_top_cut_applies_per_entry(self):
+        target, rows = sets_from_store(self.conn, ["evt-1"], "sneasler", top_cut=2)
+        self.assertEqual(target, 2)
+        self.assertEqual(len(rows), 2)
+        self.assertTrue(all(row["share_pct"] == 50.0 for row in rows))
 
 
 if __name__ == "__main__":

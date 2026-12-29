@@ -45,7 +45,7 @@ A **Team sheet** slot carrying a non-empty **Species** ID; a **Team sheet** with
 _Avoid_: valid slot, filled slot
 
 **Usable sheet**:
-A **Team sheet** with at least one **Valid Pokémon**; the denominator for usage, teammate, and loadout percentages.
+A **Team sheet** with at least one **Valid Pokémon**; the denominator for usage, teammate, loadout, and set percentages.
 _Avoid_: valid team
 
 **Eligible entry**:
@@ -113,7 +113,7 @@ _Avoid_: pick rate, meta share
 _Avoid_: average usage, mean usage
 
 **Target species**:
-The **Species** an analysis asks about — teammate or loadout — given as a **Species** ID (e.g. `--teammates sneasler`). Its **Usable sheet** count is the denominator for teammate and loadout percentages.
+The **Species** an analysis asks about — teammate, loadout, or set — given as a **Species** ID (e.g. `--teammates sneasler`). Its **Usable sheet** count is the denominator for teammate, loadout, and set percentages.
 _Avoid_: focus Pokémon, main
 
 **Loadout spread**:

@@ -13,7 +13,9 @@ ascending.
 from collections import Counter
 from typing import Any
 
-# The loadout attributes the CLI and dashboard can spread over.
+# The single-slice loadout attributes the CLI and dashboard spread
+# over. Move spread is membership-based and lives in
+# calculate_move_spread, not here.
 LOADOUT_ATTRIBUTES = ("item", "ability", "nature")
 
 # The five natures with no stat modifiers. Statistics collapse them
@@ -370,6 +372,187 @@ def calculate_loadout(
         rows.append(row)
 
     return sheets_with_target, sheets_reporting, rows
+
+
+def calculate_move_spread(
+    standings: list[dict[str, Any]], target_id: str, top_cut: int | None = None
+) -> tuple[int, int, list[dict[str, Any]]]:
+    """Spread the target species' moves over its usable sheets.
+
+    Move counting is membership-based: every usable sheet containing
+    target_id contributes each distinct move it reports, so a sheet
+    with four moves counts once toward four slices and shares can sum
+    past 100%. Sheets not reporting any move stay out of the
+    denominator, so the spread states its own sample size. Reported
+    moves count as-is: blank or non-string entries are not moves, and
+    a sheet whose attacks list is missing or not a list reports no
+    moves at all.
+
+    Args:
+        standings: A list of standings entry dicts in the shape returned
+            by the Limitless API or reconstructed by storage.get_standings.
+        target_id: The lowercase species ID to report the moves of
+            (e.g. ``"sneasler"``).
+        top_cut: Include only entries with placing 1 through top_cut.
+            Pass None to include every placing.
+
+    Returns:
+        A 3-tuple of (sheets_with_target, sheets_reporting, rows) where
+        sheets_with_target (int) is the number of usable sheets
+        containing target_id, sheets_reporting (int) is the number of
+        those sheets reporting at least one move — the denominator —
+        and rows (list[dict]) holds one dict per move, sorted by count
+        descending then move ascending, keyed by value,
+        sheets_with_value, and share_pct. Because counting is
+        membership-based, the shares can sum past 100%.
+
+    Raises:
+        ValueError: If standings is not a list of dicts.
+    """
+    sheets_with_target, slots = _target_slots(standings, target_id, top_cut)
+
+    counts: Counter[str] = Counter()
+    sheets_reporting = 0
+
+    for slot in slots:
+        attacks = slot.get("attacks")
+        if not isinstance(attacks, list):
+            # Missing or malformed attack list: the sheet reports no moves.
+            continue
+        moves = {
+            move for move in attacks if isinstance(move, str) and move.strip()
+        }
+        if not moves:
+            # No valid move: the sheet stays out of this spread's
+            # denominator.
+            continue
+        sheets_reporting += 1
+        counts.update(moves)
+
+    # Negative count for descending order; the move as tiebreaker
+    # ensures deterministic output regardless of Counter internal order.
+    ranked = sorted(counts, key=lambda move: (-counts[move], move))
+    rows = [
+        {
+            "value": move,
+            "sheets_with_value": counts[move],
+            "share_pct": round(100 * counts[move] / sheets_reporting, 2),
+        }
+        for move in ranked
+    ]
+    return sheets_with_target, sheets_reporting, rows
+
+
+def _set_component(value: Any) -> str | None:
+    """Return a reported set component as-is, or None when unreported.
+
+    Blank and non-string values are unreported; anything else counts
+    as-is, garbage included.
+    """
+    if isinstance(value, str) and value.strip():
+        return value
+    return None
+
+
+def _set_nature(value: Any) -> str | None:
+    """Normalize a nature for set identity.
+
+    The five neutral natures collapse into "Neutral"; any other
+    reported nature counts as-is apart from surrounding whitespace.
+    Missing, blank, or non-string values are None.
+    """
+    if isinstance(value, str) and value.strip():
+        nature = value.strip()
+        return "Neutral" if nature in NEUTRAL_NATURES else nature
+    return None
+
+
+def _set_moves(attacks: Any) -> list[str]:
+    """Normalize a sheet's attacks into sorted moves for set identity.
+
+    Non-string and blank entries are not moves. Duplicates are kept as
+    reported; sorting makes the move order irrelevant to identity.
+    """
+    if not isinstance(attacks, list):
+        return []
+    return sorted(
+        move.strip() for move in attacks if isinstance(move, str) and move.strip()
+    )
+
+
+def calculate_sets(
+    standings: list[dict[str, Any]], target_id: str, top_cut: int | None = None
+) -> tuple[int, list[dict[str, Any]]]:
+    """Count the target species' sets and their popularity.
+
+    A set is the target species together with its Item, Ability,
+    Nature, and four Moves. Set identity ignores reported move order:
+    two sheets with the same four moves in different order are one
+    set. The five neutral natures collapse into one identity. Every
+    usable sheet containing target_id contributes exactly one set, so
+    set popularity is the set's share of the target's Usable sheets
+    and the shares sum to 100%. Components that are missing, blank,
+    or non-string count as unreported (None) rather than being
+    filtered; reported values count as-is, garbage included.
+
+    Args:
+        standings: A list of standings entry dicts in the shape returned
+            by the Limitless API or reconstructed by storage.get_standings.
+        target_id: The lowercase species ID to report the sets of
+            (e.g. ``"sneasler"``).
+        top_cut: Include only entries with placing 1 through top_cut.
+            Pass None to include every placing.
+
+    Returns:
+        A 2-tuple of (sheets_with_target, rows) where
+        sheets_with_target (int) is the number of usable sheets
+        containing target_id — the denominator — and rows (list[dict])
+        holds one dict per set, sorted by count descending then the
+        components ascending (unreported components sort first, as
+        empty strings), keyed by item, ability, nature, moves,
+        sheets_with_set, and share_pct. moves is the set's moves as a
+        sorted list; item, ability, and nature are the reported
+        components or None when unreported.
+
+    Raises:
+        ValueError: If standings is not a list of dicts.
+    """
+    sheets_with_target, slots = _target_slots(standings, target_id, top_cut)
+
+    counts: Counter[tuple[Any, ...]] = Counter()
+    for slot in slots:
+        identity = (
+            _set_component(slot.get("item")),
+            _set_component(slot.get("ability")),
+            _set_nature(slot.get("nature")),
+            tuple(_set_moves(slot.get("attacks"))),
+        )
+        counts[identity] += 1
+
+    # Negative count for descending order; the components as tiebreaker
+    # ensure deterministic output regardless of Counter internal order.
+    ranked = sorted(
+        counts,
+        key=lambda identity: (
+            -counts[identity],
+            identity[0] or "",
+            identity[1] or "",
+            identity[2] or "",
+            identity[3],
+        ),
+    )
+    rows = [
+        {
+            "item": identity[0],
+            "ability": identity[1],
+            "nature": identity[2],
+            "moves": list(identity[3]),
+            "sheets_with_set": counts[identity],
+            "share_pct": round(100 * counts[identity] / sheets_with_target, 2),
+        }
+        for identity in ranked
+    ]
+    return sheets_with_target, rows
 
 
 def calculate_pooled_usage(

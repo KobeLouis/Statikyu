@@ -11,8 +11,11 @@ Example:
     # Analyze Sneasler's teammates on the default event.
     $ python usage.py --teammates sneasler --top-cut 8 --csv teammates.csv
 
-    # Report a Pokémon's item, ability, and nature spreads.
+    # Report a Pokémon's item, ability, nature, and move spreads.
     $ python usage.py --loadout sneasler
+
+    # Report a Pokémon's set popularity.
+    $ python usage.py --sets sneasler
 
     # Pool usage across every event in one regulation.
     $ python usage.py --regulation M-D --top-cut 8
@@ -32,7 +35,9 @@ from urllib.request import Request, urlopen
 from analytics import (
     LOADOUT_ATTRIBUTES,
     calculate_loadout,
+    calculate_move_spread,
     calculate_pooled_usage,
+    calculate_sets,
     calculate_teammates,
     calculate_usage,
 )
@@ -347,6 +352,71 @@ def loadout_from_store(
     return calculate_loadout(standings, target_id, attribute, top_cut)
 
 
+def move_spread_from_store(
+    conn: sqlite3.Connection,
+    event_ids: list[str],
+    target_id: str,
+    top_cut: int | None = None,
+) -> tuple[int, int, list[dict[str, Any]]]:
+    """Spread target_id's moves across a subset of stored events.
+
+    Flattens the selected events' standings and delegates to
+    analytics.calculate_move_spread, so the CLI's --loadout move spread
+    matches the same sheets for the same selection. Move counting is
+    membership-based: shares can sum past 100%.
+
+    Args:
+        conn: An active sqlite3.Connection.
+        event_ids: The stored event IDs to pool, in any order.
+        target_id: The lowercase species ID to report the moves of.
+        top_cut: Include only entries with placing 1 through top_cut in
+            every event. Pass None to include every placing.
+
+    Returns:
+        A 3-tuple of (sheets_with_target, sheets_reporting, rows) with
+        the same shape as calculate_move_spread.
+
+    Raises:
+        ValueError: If any stored event's standings are malformed.
+    """
+    standings = [
+        entry for event_id in event_ids for entry in get_standings(conn, event_id)
+    ]
+    return calculate_move_spread(standings, target_id, top_cut)
+
+
+def sets_from_store(
+    conn: sqlite3.Connection,
+    event_ids: list[str],
+    target_id: str,
+    top_cut: int | None = None,
+) -> tuple[int, list[dict[str, Any]]]:
+    """Count target_id's sets across a subset of stored events.
+
+    Flattens the selected events' standings and delegates to
+    analytics.calculate_sets, so the CLI's --sets analysis matches the
+    same sheets for the same selection.
+
+    Args:
+        conn: An active sqlite3.Connection.
+        event_ids: The stored event IDs to pool, in any order.
+        target_id: The lowercase species ID to report the sets of.
+        top_cut: Include only entries with placing 1 through top_cut in
+            every event. Pass None to include every placing.
+
+    Returns:
+        A 2-tuple of (sheets_with_target, rows) with the same shape as
+        calculate_sets.
+
+    Raises:
+        ValueError: If any stored event's standings are malformed.
+    """
+    standings = [
+        entry for event_id in event_ids for entry in get_standings(conn, event_id)
+    ]
+    return calculate_sets(standings, target_id, top_cut)
+
+
 def select_events(
     names: list[str] | None = None,
     regulation: str = DEFAULT_REGULATION,
@@ -527,7 +597,7 @@ def write_csv(path: Path, rows: list[dict[str, Any]]) -> None:
     Args:
         path: Where to write the CSV file.
         rows: The full list of row dicts from calculate_usage,
-            calculate_teammates, or _loadout_csv_rows.
+            calculate_teammates, _loadout_csv_rows, or _sets_csv_rows.
 
     Raises:
         IndexError: If rows is empty.
@@ -562,22 +632,32 @@ def min_one(value: str) -> int:
 def _print_loadout_spreads(
     spreads: dict[str, tuple[int, int, list[dict[str, Any]]]], limit: int
 ) -> None:
-    """Print one table per loadout attribute: slice, sheets, share.
+    """Print one table per loadout spread: slice, sheets, share.
 
-    The Neutral nature slice prints its exact-nature subrows indented
-    beneath it, so the display keeps the natures as reported while the
-    statistics stay grouped.
+    The spreads dict carries one entry per loadout attribute: the
+    three single-slice attributes in LOADOUT_ATTRIBUTES plus the
+    membership-based "moves" spread. The Neutral nature slice prints
+    its exact-nature subrows indented beneath it, so the display keeps
+    the natures as reported while the statistics stay grouped. The
+    move spread states that its shares can sum past 100%.
 
     Args:
         spreads: One (sheets_with_target, sheets_reporting, rows) tuple
-            per attribute in LOADOUT_ATTRIBUTES, keyed by attribute.
-        limit: How many slice rows to print per attribute.
+            per loadout attribute, keyed by attribute.
+        limit: How many slice rows to print per spread.
     """
-    for attribute in LOADOUT_ATTRIBUTES:
-        _, sheets_reporting, rows = spreads[attribute]
-        print(f"\n{attribute.capitalize()} — {sheets_reporting} sheets reporting")
+    for attribute, (_, sheets_reporting, rows) in spreads.items():
+        if attribute == "moves":
+            print(
+                f"\nMoves — {sheets_reporting} sheets reporting "
+                f"(membership-based; shares can sum past 100%)"
+            )
+            empty_message = "  No sheets report moves."
+        else:
+            print(f"\n{attribute.capitalize()} — {sheets_reporting} sheets reporting")
+            empty_message = "  No sheets report this attribute."
         if not rows:
-            print("  No sheets report this attribute.")
+            print(empty_message)
             continue
         for row in rows[:limit]:
             print(
@@ -594,24 +674,24 @@ def _print_loadout_spreads(
 def _loadout_csv_rows(
     spreads: dict[str, tuple[int, int, list[dict[str, Any]]]]
 ) -> list[dict[str, Any]]:
-    """Flatten the three loadout spreads into one CSV-friendly row list.
+    """Flatten the loadout spreads into one CSV-friendly row list.
 
-    Each row carries the attribute it belongs to, the statistical slice
-    it falls under, and the exact value as reported. The Neutral slice
+    Each row carries the attribute it belongs to — one of the three in
+    LOADOUT_ATTRIBUTES plus "moves" — the statistical slice it falls
+    under, and the exact value as reported. The Neutral slice
     contributes one row per exact nature as reported, so a CSV reader
     never loses the individual natures behind the grouped slice.
 
     Args:
         spreads: One (sheets_with_target, sheets_reporting, rows) tuple
-            per attribute in LOADOUT_ATTRIBUTES, keyed by attribute.
+            per loadout attribute, keyed by attribute.
 
     Returns:
         A list of row dicts keyed by attribute, slice, value,
         sheets_with_value, and share_pct.
     """
     csv_rows: list[dict[str, Any]] = []
-    for attribute in LOADOUT_ATTRIBUTES:
-        _, _, rows = spreads[attribute]
+    for attribute, (_, _, rows) in spreads.items():
         for row in rows:
             components = row["reported"] if "reported" in row else [row]
             for component in components:
@@ -634,11 +714,12 @@ def _report_loadout_spreads(
     limit: int,
     csv_path: Path | None,
 ) -> None:
-    """Print the three loadout spreads and export them when asked.
+    """Print the loadout spreads and export them when asked.
 
     Args:
         spreads: One (sheets_with_target, sheets_reporting, rows) tuple
-            per attribute in LOADOUT_ATTRIBUTES, keyed by attribute.
+            per loadout attribute — the three in LOADOUT_ATTRIBUTES
+            plus "moves" — keyed by attribute.
         target: The Pokémon ID the spreads describe, for the count line.
         header: The first line, e.g. "M-D | Top 8 | loadout of sneasler".
         limit: How many slice rows to print per attribute.
@@ -653,6 +734,83 @@ def _report_loadout_spreads(
     _print_loadout_spreads(spreads, limit)
     if csv_path is not None:
         csv_rows = _loadout_csv_rows(spreads)
+        write_csv(csv_path, csv_rows)
+        print(f"\nSaved {len(csv_rows)} rows to {csv_path}")
+
+
+def _set_label(row: dict[str, Any]) -> str:
+    """One set's components as a display label.
+
+    Item, ability, and nature join with " | " and the set's moves join
+    with ", "; an unreported component shows as an em dash.
+    """
+    return " | ".join(
+        [
+            row["item"] or "—",
+            row["ability"] or "—",
+            row["nature"] or "—",
+            ", ".join(row["moves"]) or "—",
+        ]
+    )
+
+
+def _sets_csv_rows(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Flatten set rows into one CSV-friendly row list.
+
+    Args:
+        rows: The set rows from calculate_sets.
+
+    Returns:
+        A list of row dicts keyed by item, ability, nature, moves,
+        sheets_with_set, and share_pct. Unreported components become
+        empty strings and moves join with ", ", so a CSV reader keeps
+        one row per set.
+    """
+    return [
+        {
+            "item": row["item"] or "",
+            "ability": row["ability"] or "",
+            "nature": row["nature"] or "",
+            "moves": ", ".join(row["moves"]),
+            "sheets_with_set": row["sheets_with_set"],
+            "share_pct": row["share_pct"],
+        }
+        for row in rows
+    ]
+
+
+def _report_sets(
+    sheets_with_target: int,
+    rows: list[dict[str, Any]],
+    target: str,
+    header: str,
+    limit: int,
+    csv_path: Path | None,
+) -> None:
+    """Print the target species' set popularity and export when asked.
+
+    Args:
+        sheets_with_target: The number of usable sheets containing the
+            target — the set popularity denominator.
+        rows: The set rows from calculate_sets.
+        target: The Pokémon ID the sets describe, for the count line.
+        header: The first line, e.g. "M-D | Top 8 | sets of sneasler".
+        limit: How many set rows to print.
+        csv_path: Where to write the full set rows, or None to skip.
+    """
+    print(header)
+    print(f"{sheets_with_target} usable team sheets contained {target}.")
+    if not rows:
+        print("No sets to report. Try another Pokémon or remove the top-cut filter.")
+        return
+    print(f"\nSets — {sheets_with_target} usable sheets")
+    for row in rows[:limit]:
+        print(
+            f"  {_set_label(row)}  {row['sheets_with_set']:6d} "
+            f"{row['share_pct']:13.2f}%"
+        )
+    if csv_path is not None:
+        csv_rows = _sets_csv_rows(rows)
         write_csv(csv_path, csv_rows)
         print(f"\nSaved {len(csv_rows)} rows to {csv_path}")
 
@@ -672,7 +830,12 @@ def main():
     analysis.add_argument(
         "--loadout",
         metavar="POKEMON_ID",
-        help="Report item, ability, and nature spreads for a Pokémon ID",
+        help="Report item, ability, nature, and move spreads for a Pokémon ID",
+    )
+    analysis.add_argument(
+        "--sets",
+        metavar="POKEMON_ID",
+        help="Report set popularity for a Pokémon ID",
     )
     parser.add_argument("--top-cut", type=min_one, metavar="N", help="Use placings 1–N only")
     parser.add_argument("--limit", type=min_one, default=10, help="Terminal rows (default: 10)")
@@ -722,8 +885,8 @@ def main():
             )
             cohort = f"Top {args.top_cut}" if args.top_cut else "All standings entries"
 
-            # The loadout flag selects the analysis: spreads over the
-            # selected events replace the pooled-usage table.
+            # The loadout and sets flags select analyses over the
+            # selected events; they replace the pooled-usage table.
             if args.loadout:
                 conn = init_db(DEFAULT_DB_PATH)
                 try:
@@ -737,12 +900,39 @@ def main():
                         )
                         for attribute in LOADOUT_ATTRIBUTES
                     }
+                    spreads["moves"] = move_spread_from_store(
+                        conn,
+                        summary["event_ids"],
+                        args.loadout,
+                        top_cut=args.top_cut,
+                    )
                 finally:
                     conn.close()
                 _report_loadout_spreads(
                     spreads,
                     args.loadout,
                     f"{regulation} | {cohort} | loadout of {args.loadout}",
+                    args.limit,
+                    args.csv,
+                )
+                return
+
+            if args.sets:
+                conn = init_db(DEFAULT_DB_PATH)
+                try:
+                    sheets_with_target, rows = sets_from_store(
+                        conn,
+                        summary["event_ids"],
+                        args.sets,
+                        top_cut=args.top_cut,
+                    )
+                finally:
+                    conn.close()
+                _report_sets(
+                    sheets_with_target,
+                    rows,
+                    args.sets,
+                    f"{regulation} | {cohort} | sets of {args.sets}",
                     args.limit,
                     args.csv,
                 )
@@ -799,6 +989,9 @@ def main():
                 )
                 for attribute in LOADOUT_ATTRIBUTES
             }
+            spreads["moves"] = calculate_move_spread(
+                standings, args.loadout, args.top_cut
+            )
             _report_loadout_spreads(
                 spreads,
                 args.loadout,
@@ -827,6 +1020,20 @@ def main():
             if args.csv:
                 write_csv(args.csv, rows)
                 print(f"\nSaved {len(rows)} rows to {args.csv}")
+
+        # ------------------------------------------------------ sets analysis
+        elif args.sets:
+            sheets_with_target, rows = calculate_sets(
+                standings, args.sets, args.top_cut
+            )
+            _report_sets(
+                sheets_with_target,
+                rows,
+                args.sets,
+                f"{label} | {cohort} | sets of {args.sets}",
+                args.limit,
+                args.csv,
+            )
 
         # ---------------------------------------------------------- usage analysis
         else:

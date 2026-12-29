@@ -6,8 +6,9 @@ API responses, plus the CLI dispatch in usage.main driven by mocked
 sys.argv, mocked select_events, and a captured stdout. The fetch_* network
 seams stay untested offline, matching the existing convention.
 
-Existing flags are covered too: --from-file, --top-cut, --limit, and --csv
-keep working alongside the new --regulation and --events flags.
+Existing flags are covered too: --from-file, --top-cut, --limit, --csv,
+--loadout, and --sets keep working alongside the new --regulation and
+--events flags.
 """
 
 import io
@@ -453,13 +454,16 @@ class SelectEventsScheduleTests(unittest.TestCase):
 
 class CliDispatchTests(unittest.TestCase):
     """usage.main dispatch: --regulation and --events trigger the
-    multi-event selection path, --loadout reports item, ability, and
-    nature spreads on either source, and --from-file, --top-cut,
-    --limit, and --csv keep working alongside them. Output is asserted
-    against a mocked selection summary, so the test stays offline."""
+    multi-event selection path, --loadout reports item, ability, nature,
+    and move spreads, --sets reports set popularity on either source,
+    and --from-file, --top-cut, --limit, and --csv keep working
+    alongside them. Output is asserted against a mocked selection
+    summary, so the test stays offline."""
 
-    # Inline standings with reported loadout for the --loadout dispatch
-    # tests: three sheets hold sneasler, one reports no ability.
+    # Inline standings with reported loadout for the --loadout and
+    # --sets dispatch tests: three sheets hold sneasler, one reports no
+    # ability, two report the same four moves in different orders, and
+    # one reports no moves.
     LOADOUT_STANDINGS = [
         {
             "placing": 1,
@@ -470,6 +474,7 @@ class CliDispatchTests(unittest.TestCase):
                     "item": "Focus Sash",
                     "ability": "Technician",
                     "nature": "Jolly",
+                    "attacks": ["Fake Out", "Dire Claw", "Tera Blast", "Wave Crash"],
                 },
                 {
                     "id": "garchomp",
@@ -489,6 +494,7 @@ class CliDispatchTests(unittest.TestCase):
                     "item": "Focus Sash",
                     "ability": "Technician",
                     "nature": "Hardy",
+                    "attacks": ["Wave Crash", "Tera Blast", "Dire Claw", "Fake Out"],
                 },
             ],
         },
@@ -685,7 +691,7 @@ class CliDispatchTests(unittest.TestCase):
         self.assertEqual(select.call_args_list, [])
         self.assertIn("cannot be combined", stderr.getvalue())
 
-    def test_loadout_flag_reports_all_three_spreads(self):
+    def test_loadout_flag_reports_all_four_spreads(self):
         path = self._write_loadout_file()
         _, _, output, _ = self._run(["--from-file", str(path), "--loadout", "sneasler"])
         self.assertIn("loadout of sneasler", output)
@@ -703,6 +709,14 @@ class CliDispatchTests(unittest.TestCase):
         self.assertIn("Hardy", output)
         self.assertIn("Docile", output)
         self.assertIn("Jolly", output)
+        # The move spread is membership-based and states that its
+        # shares can sum past 100%; only two sheets report moves.
+        self.assertIn(
+            "Moves — 2 sheets reporting (membership-based; shares can sum past 100%)",
+            output,
+        )
+        self.assertIn("Fake Out", output)
+        self.assertIn("Wave Crash", output)
 
     def test_loadout_top_cut_changes_the_header_and_cohort(self):
         path = self._write_loadout_file()
@@ -727,19 +741,22 @@ class CliDispatchTests(unittest.TestCase):
         )
         rows = write.call_args.args[1]
         # 2 item slices + 1 ability slice + 3 nature rows (the Neutral
-        # slice contributes its two exact natures, plus Jolly).
-        self.assertEqual(len(rows), 6)
+        # slice contributes its two exact natures, plus Jolly) + 4 move
+        # slices.
+        self.assertEqual(len(rows), 10)
         by_value = {(row["attribute"], row["value"]): row for row in rows}
         self.assertEqual(by_value[("item", "Focus Sash")]["slice"], "Focus Sash")
         self.assertEqual(by_value[("nature", "Docile")]["slice"], "Neutral")
         self.assertEqual(by_value[("nature", "Jolly")]["slice"], "Jolly")
-        self.assertIn("Saved 6 rows", output)
+        self.assertEqual(by_value[("moves", "Fake Out")]["sheets_with_value"], 2)
+        self.assertIn("Saved 10 rows", output)
 
     def test_loadout_multi_event_path_uses_the_stored_selection(self):
         # The named selection resolved to one event; the spreads must be
         # computed over exactly that stored event.
         self.summary["event_ids"] = ["md-evt-2"]
         calls = []
+        move_calls = []
 
         def fake_loadout(conn, event_ids, target_id, attribute, top_cut=None):
             calls.append((conn, tuple(event_ids), target_id, attribute, top_cut))
@@ -768,6 +785,14 @@ class CliDispatchTests(unittest.TestCase):
                 ],
             )
 
+        def fake_move_spread(conn, event_ids, target_id, top_cut=None):
+            move_calls.append((conn, tuple(event_ids), target_id, top_cut))
+            return (
+                3,
+                2,
+                [{"value": "Fake Out", "sheets_with_value": 2, "share_pct": 100.0}],
+            )
+
         with mock.patch(
             "sys.argv", ["usage.py", "--events", "Pokestoppable #13", "--loadout", "sneasler"]
         ), \
@@ -783,6 +808,9 @@ class CliDispatchTests(unittest.TestCase):
              ), \
              mock.patch.object(usage, "init_db") as init, \
              mock.patch.object(usage, "loadout_from_store", side_effect=fake_loadout), \
+             mock.patch.object(
+                 usage, "move_spread_from_store", side_effect=fake_move_spread
+             ), \
              mock.patch("sys.stdout", io.StringIO()) as stdout:
             usage.main()
         # One call per attribute, over exactly the selected events.
@@ -790,11 +818,16 @@ class CliDispatchTests(unittest.TestCase):
         self.assertTrue(
             all(call[1] == ("md-evt-2",) and call[2] == "sneasler" for call in calls)
         )
+        # The move spread is computed over the same stored selection.
+        self.assertEqual(len(move_calls), 1)
+        self.assertEqual(move_calls[0][1], ("md-evt-2",))
+        self.assertEqual(move_calls[0][2], "sneasler")
         self.assertEqual(init.call_args.args[0], DEFAULT_DB_PATH)
         output = stdout.getvalue()
         self.assertIn("M-D | All standings entries | loadout of sneasler", output)
         self.assertIn("3 usable team sheets contained sneasler.", output)
         self.assertIn("Item — 3 sheets reporting", output)
+        self.assertIn("Moves — 2 sheets reporting", output)
         # The loadout flag replaces the pooled-usage table.
         self.assertNotIn("pooled usage", output)
 
@@ -815,6 +848,148 @@ class CliDispatchTests(unittest.TestCase):
         )
         self.assertIn("No loadout to report", output)
         self.assertEqual(write.call_args_list, [])
+
+    def test_sets_flag_reports_set_popularity(self):
+        path = self._write_loadout_file()
+        _, _, output, _ = self._run(["--from-file", str(path), "--sets", "sneasler"])
+        self.assertIn("sets of sneasler", output)
+        self.assertIn("3 usable team sheets contained sneasler.", output)
+        self.assertIn("Sets — 3 usable sheets", output)
+        # Set identity ignores move order and collapses neutral natures:
+        # the Jolly sheet stands alone, the Hardy sheet collapses into a
+        # Neutral set with the same moves, and the bare Leftovers sheet
+        # is its own set. Each holds one of the 3 usable sheets.
+        self.assertIn(
+            "Focus Sash | Technician | Jolly | "
+            "Dire Claw, Fake Out, Tera Blast, Wave Crash",
+            output,
+        )
+        self.assertIn("Focus Sash | Technician | Neutral |", output)
+        self.assertIn("Leftovers | — | Neutral | —", output)
+        self.assertIn("33.33%", output)
+
+    def test_sets_top_cut_changes_the_header_and_cohort(self):
+        path = self._write_loadout_file()
+        _, _, output, _ = self._run(
+            ["--from-file", str(path), "--sets", "sneasler", "--top-cut", "2"]
+        )
+        self.assertIn("Top 2 | sets of sneasler", output)
+        self.assertIn("2 usable team sheets contained sneasler.", output)
+        # Within the cut, only the two Focus Sash sheets remain: the
+        # Jolly and Neutral sets each hold one of the 2 usable sheets.
+        self.assertIn("Sets — 2 usable sheets", output)
+        self.assertIn("Focus Sash | Technician | Jolly |", output)
+        self.assertNotIn("Leftovers", output)
+
+    def test_sets_limit_truncates_rows(self):
+        path = self._write_loadout_file()
+        _, _, output, _ = self._run(
+            ["--from-file", str(path), "--sets", "sneasler", "--limit", "1"]
+        )
+        self.assertIn("Focus Sash | Technician | Jolly |", output)
+        self.assertNotIn("Leftovers", output)
+
+    def test_sets_csv_writes_flat_rows(self):
+        path = self._write_loadout_file()
+        _, write, output, _ = self._run(
+            ["--from-file", str(path), "--sets", "sneasler", "--csv", str(self.csv_path)]
+        )
+        rows = write.call_args.args[1]
+        # One row per set: the two Focus Sash sets and the bare
+        # Leftovers set.
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(
+            set(rows[0]),
+            {"item", "ability", "nature", "moves", "sheets_with_set", "share_pct"},
+        )
+        by_item = {row["item"]: row for row in rows}
+        self.assertEqual(by_item["Leftovers"]["ability"], "")
+        self.assertEqual(by_item["Leftovers"]["moves"], "")
+        self.assertEqual(by_item["Leftovers"]["nature"], "Neutral")
+        self.assertEqual(
+            by_item["Focus Sash"]["moves"],
+            "Dire Claw, Fake Out, Tera Blast, Wave Crash",
+        )
+        self.assertIn("Saved 3 rows", output)
+
+    def test_sets_target_absent_skips_the_csv_export(self):
+        path = self._write_loadout_file()
+        _, write, output, _ = self._run(
+            ["--from-file", str(path), "--sets", "mew", "--csv", str(self.csv_path)]
+        )
+        self.assertIn("No sets to report", output)
+        self.assertEqual(write.call_args_list, [])
+
+    def test_sets_multi_event_path_uses_the_stored_selection(self):
+        # The named selection resolved to one event; the sets must be
+        # computed over exactly that stored event.
+        self.summary["event_ids"] = ["md-evt-2"]
+        calls = []
+
+        def fake_sets(conn, event_ids, target_id, top_cut=None):
+            calls.append((conn, tuple(event_ids), target_id, top_cut))
+            return (
+                2,
+                [
+                    {
+                        "item": "Focus Sash",
+                        "ability": "Technician",
+                        "nature": "Jolly",
+                        "moves": ["Fake Out", "Dire Claw"],
+                        "sheets_with_set": 2,
+                        "share_pct": 100.0,
+                    },
+                ],
+            )
+
+        with mock.patch(
+            "sys.argv", ["usage.py", "--events", "Pokestoppable #13", "--sets", "sneasler"]
+        ), \
+             mock.patch.object(usage, "select_events", return_value=self.summary), \
+             mock.patch.object(
+                 usage,
+                 "latest_regulation",
+                 return_value=Detection(
+                     regulation=DEFAULT_REGULATION,
+                     source="default",
+                     evidence="mocked detection",
+                 ),
+             ), \
+             mock.patch.object(usage, "init_db") as init, \
+             mock.patch.object(usage, "sets_from_store", side_effect=fake_sets), \
+             mock.patch("sys.stdout", io.StringIO()) as stdout:
+            usage.main()
+        # The sets are computed over exactly the selected events.
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][1], ("md-evt-2",))
+        self.assertEqual(calls[0][2], "sneasler")
+        self.assertEqual(init.call_args.args[0], DEFAULT_DB_PATH)
+        output = stdout.getvalue()
+        self.assertIn("M-D | All standings entries | sets of sneasler", output)
+        self.assertIn("2 usable team sheets contained sneasler.", output)
+        self.assertIn("Focus Sash | Technician | Jolly | Fake Out, Dire Claw", output)
+        # The sets flag replaces the pooled-usage table.
+        self.assertNotIn("pooled usage", output)
+
+    def test_sets_and_loadout_are_mutually_exclusive(self):
+        with mock.patch(
+            "sys.argv", ["usage.py", "--sets", "sneasler", "--loadout", "sneasler"]
+        ), \
+             mock.patch("sys.stderr", io.StringIO()) as stderr:
+            with self.assertRaises(SystemExit) as ctx:
+                usage.main()
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("not allowed with", stderr.getvalue())
+
+    def test_sets_and_teammates_are_mutually_exclusive(self):
+        with mock.patch(
+            "sys.argv", ["usage.py", "--sets", "sneasler", "--teammates", "garchomp"]
+        ), \
+             mock.patch("sys.stderr", io.StringIO()) as stderr:
+            with self.assertRaises(SystemExit) as ctx:
+                usage.main()
+        self.assertEqual(ctx.exception.code, 2)
+        self.assertIn("not allowed with", stderr.getvalue())
 
 
 if __name__ == "__main__":

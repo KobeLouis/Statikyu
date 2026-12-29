@@ -12,6 +12,9 @@ Open a terminal in the folder containing `usage.py`. Requires Python 3.12+. The 
 # Run offline: rank teammates on the included sample.
 python usage.py --from-file sample_standings.json --teammates sneasler
 
+# Run offline: report Sneasler's set popularity on the included sample.
+python usage.py --from-file sample_standings.json --sets sneasler
+
 # Fetch the default event and export species usage.
 python usage.py --csv usage.csv
 

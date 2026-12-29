@@ -5,8 +5,11 @@ skill's Standards axis). They cover what tooling cannot: cross-file
 consistency, shape, and coherence.
 
 **Precedence.** Automated tooling wins over this document: `.editorconfig`,
-and the test suite (`python -m unittest discover -s tests` — CI and the
-pre-commit hook both run it). A rule below applies only where no tool
+and the test suite (`python -m unittest discover -s tests`), which CI runs
+on every push and pull request. The tracked pre-commit hook
+(`scripts/git-hooks/`) adds file-hygiene checks and runs the suite, but
+only once enabled per clone with `git config core.hooksPath
+scripts/git-hooks` (see README). A rule below applies only where no tool
 enforces the concern. The review skill's smell baseline likewise yields to
 every rule here.
 

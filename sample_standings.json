@@ -2,14 +2,14 @@
   {
     "placing": 1,
     "decklist": [
-      {"id": "sneasler", "name": "Sneasler"},
+      {"id": "sneasler", "name": "Sneasler", "item": "Focus Sash", "ability": "Technician", "nature": "Jolly", "attacks": ["Dire Claw", "Fake Out", "Tera Blast", "Wave Crash"]},
       {"id": "rillaboom", "name": "Rillaboom"}
     ]
   },
   {
     "placing": 2,
     "decklist": [
-      {"id": "sneasler", "name": "Sneasler"},
+      {"id": "sneasler", "name": "Sneasler", "item": "Focus Sash", "ability": "Technician", "nature": "Docile", "attacks": ["Fake Out", "Dire Claw", "Tera Blast", "Wave Crash"]},
       {"id": "garchomp", "name": "Garchomp"}
     ]
   },
@@ -17,7 +17,7 @@
   {
     "placing": 4,
     "decklist": [
-      {"id": "garchomp", "name": "Garchomp"},
+      {"id": "garchomp", "name": "Garchomp", "item": "Choice Band", "ability": "Sand Veil", "nature": "Adamant"},
       {"id": "rillaboom", "name": "Rillaboom"}
     ]
   }

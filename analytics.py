@@ -290,10 +290,11 @@ def calculate_loadout(
     Every usable sheet containing target_id contributes exactly one
     slice of the attribute. Sheets not reporting the attribute — a
     missing, blank, or non-string value — stay out of that attribute's
-    denominator, so each spread states its own sample size. Reported
-    values count as-is: garbage like a misspelled item or a
-    lowercase nature becomes its own low-count slice rather than being
-    filtered. The five neutral natures collapse into one "Neutral"
+    denominator, so each spread states its own sample size. Surrounding
+    whitespace is stripped before counting, so a padded value joins its
+    unpadded slice. Other reported values count as-is: garbage like a
+    misspelled item or a lowercase nature becomes its own low-count
+    slice rather than being filtered. The five neutral natures collapse into one "Neutral"
     statistical slice; its row additionally carries a "reported" list
     keeping the exact natures as subrows.
 
@@ -335,10 +336,11 @@ def calculate_loadout(
     sheets_reporting = 0
 
     for slot in slots:
-        value = slot.get(attribute)
-        if not isinstance(value, str) or not value.strip():
+        raw = slot.get(attribute)
+        if not isinstance(raw, str) or not raw.strip():
             # Not reported: excluded from this attribute's denominator.
             continue
+        value = raw.strip()
         sheets_reporting += 1
         if attribute == "nature" and value in NEUTRAL_NATURES:
             counts["Neutral"] += 1
@@ -383,10 +385,11 @@ def calculate_move_spread(
     target_id contributes each distinct move it reports, so a sheet
     with four moves counts once toward four slices and shares can sum
     past 100%. Sheets not reporting any move stay out of the
-    denominator, so the spread states its own sample size. Reported
-    moves count as-is: blank or non-string entries are not moves, and
-    a sheet whose attacks list is missing or not a list reports no
-    moves at all.
+    denominator, so the spread states its own sample size. Surrounding
+    whitespace is stripped before counting, so a padded move joins its
+    unpadded slice. Other reported values count as-is: blank or
+    non-string entries are not moves, and a sheet whose attacks list is
+    missing or not a list reports no moves at all.
 
     Args:
         standings: A list of standings entry dicts in the shape returned
@@ -420,7 +423,7 @@ def calculate_move_spread(
             # Missing or malformed attack list: the sheet reports no moves.
             continue
         moves = {
-            move for move in attacks if isinstance(move, str) and move.strip()
+            move.strip() for move in attacks if isinstance(move, str) and move.strip()
         }
         if not moves:
             # No valid move: the sheet stays out of this spread's
@@ -444,13 +447,13 @@ def calculate_move_spread(
 
 
 def _set_component(value: Any) -> str | None:
-    """Return a reported set component as-is, or None when unreported.
+    """Return a reported set component stripped, or None when unreported.
 
-    Blank and non-string values are unreported; anything else counts
-    as-is, garbage included.
+    Blank and non-string values are unreported; surrounding whitespace
+    is stripped, and anything else counts as-is, garbage included.
     """
     if isinstance(value, str) and value.strip():
-        return value
+        return value.strip()
     return None
 
 
@@ -493,7 +496,8 @@ def calculate_sets(
     set popularity is the set's share of the target's Usable sheets
     and the shares sum to 100%. Components that are missing, blank,
     or non-string count as unreported (None) rather than being
-    filtered; reported values count as-is, garbage included.
+    filtered; surrounding whitespace is stripped from reported
+    components, and the rest counts as-is, garbage included.
 
     Args:
         standings: A list of standings entry dicts in the shape returned

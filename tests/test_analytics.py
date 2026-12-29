@@ -177,7 +177,8 @@ class LoadoutAnalyticsTests(unittest.TestCase):
     reporting the attribute stay out of that attribute's denominator,
     the five neutral natures collapse into one statistical slice while
     its reported subrows keep the exact natures, and reported values
-    count as-is — garbage included."""
+    count as-is after stripping surrounding whitespace — garbage
+    included."""
 
     STANDINGS = [
         {
@@ -321,6 +322,46 @@ class LoadoutAnalyticsTests(unittest.TestCase):
             [("Neutral", 1), ("hardy", 1)],
         )
 
+    def test_padded_values_join_their_unpadded_slices(self):
+        standings = [
+            {
+                "placing": 1,
+                "decklist": [
+                    {
+                        "id": "sneasler",
+                        "item": " Focus Sash ",
+                        # A padded neutral nature collapses like its
+                        # unpadded form.
+                        "nature": " Docile",
+                    },
+                ],
+            },
+            {
+                "placing": 2,
+                "decklist": [
+                    {
+                        "id": "sneasler",
+                        "item": "Focus Sash",
+                        "nature": "Jolly",
+                    },
+                ],
+            },
+        ]
+        _, sheets_reporting, rows = calculate_loadout(standings, "sneasler", "item")
+        self.assertEqual(sheets_reporting, 2)
+        self.assertEqual(
+            rows,
+            [{"value": "Focus Sash", "sheets_with_value": 2, "share_pct": 100.0}],
+        )
+        _, sheets_reporting, rows = calculate_loadout(standings, "sneasler", "nature")
+        self.assertEqual(sheets_reporting, 2)
+        self.assertEqual(
+            [(row["value"], row["sheets_with_value"]) for row in rows],
+            [("Jolly", 1), ("Neutral", 1)],
+        )
+        # The neutral subrow keeps the exact nature, stripped.
+        self.assertEqual(rows[1]["reported"][0]["value"], "Docile")
+
     def test_top_cut_limits_cohort(self):
         sheets_with_target, sheets_reporting, rows = calculate_loadout(
             self.STANDINGS, "sneasler", "item", top_cut=2
@@ -369,7 +410,8 @@ class MoveSpreadAnalyticsTests(unittest.TestCase):
     membership-based — every usable sheet containing the target
     contributes each distinct move it reports, so shares can sum past
     100%; sheets not reporting any move stay out of the denominator,
-    which the spread states as its own sample size."""
+    which the spread states as its own sample size, and surrounding
+    whitespace is stripped from reported moves."""
 
     STANDINGS = [
         {
@@ -542,6 +584,36 @@ class MoveSpreadAnalyticsTests(unittest.TestCase):
         _, _, rows = calculate_move_spread(self.STANDINGS, "sneasler")
         self.assertEqual(set(rows[0]), {"value", "sheets_with_value", "share_pct"})
 
+    def test_padded_moves_join_their_unpadded_slices(self):
+        standings = [
+            {
+                "placing": 1,
+                "decklist": [
+                    {
+                        "id": "sneasler",
+                        "attacks": [" Fake Out ", "Dire Claw"],
+                    },
+                ],
+            },
+            {
+                "placing": 2,
+                "decklist": [
+                    {
+                        "id": "sneasler",
+                        "attacks": ["Fake Out", "Dire Claw"],
+                    },
+                ],
+            },
+        ]
+        sheets_with_target, sheets_reporting, rows = calculate_move_spread(
+            standings, "sneasler"
+        )
+        self.assertEqual((sheets_with_target, sheets_reporting), (2, 2))
+        self.assertEqual(
+            [(row["value"], row["sheets_with_value"]) for row in rows],
+            [("Dire Claw", 2), ("Fake Out", 2)],
+        )
+
     def test_top_cut_limits_cohort(self):
         sheets_with_target, sheets_reporting, rows = calculate_move_spread(
             self.STANDINGS, "sneasler", top_cut=2
@@ -587,7 +659,8 @@ class SetAnalyticsTests(unittest.TestCase):
     """calculate_sets in analytics.py: a set is the target species plus
     its Item, Ability, Nature, and four Moves; set identity ignores
     reported move order, the five neutral natures collapse into one
-    identity, and every usable sheet containing the target contributes
+    identity, reported components are stripped of surrounding
+    whitespace, and every usable sheet containing the target contributes
     exactly one set, so popularity is its share of the target's Usable
     sheets and the shares sum to 100%."""
 
@@ -772,6 +845,40 @@ class SetAnalyticsTests(unittest.TestCase):
         self.assertEqual(rows[0]["item"], "x")
         self.assertIsNone(rows[0]["ability"])
         self.assertIsNone(rows[0]["nature"])
+
+    def test_padded_components_join_their_unpadded_set(self):
+        standings = [
+            {
+                "placing": 1,
+                "decklist": [
+                    {
+                        "id": "sneasler",
+                        "item": " Focus Sash ",
+                        "ability": "Technician",
+                        "nature": " Jolly ",
+                        "attacks": [" Fake Out ", "Dire Claw"],
+                    },
+                ],
+            },
+            {
+                "placing": 2,
+                "decklist": [
+                    {
+                        "id": "sneasler",
+                        "item": "Focus Sash",
+                        "ability": "Technician",
+                        "nature": "Jolly",
+                        "attacks": ["Dire Claw", "Fake Out"],
+                    },
+                ],
+            },
+        ]
+        sheets_with_target, rows = calculate_sets(standings, "sneasler")
+        # Padded components and move order do not split the identity.
+        self.assertEqual(sheets_with_target, 2)
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["sheets_with_set"], 2)
+        self.assertEqual(rows[0]["moves"], ["Dire Claw", "Fake Out"])
 
     def test_top_cut_limits_cohort(self):
         sheets_with_target, rows = calculate_sets(
